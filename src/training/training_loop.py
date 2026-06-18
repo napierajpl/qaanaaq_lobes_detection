@@ -68,6 +68,11 @@ class TrainingLoopConfig:
     config_snapshot: Optional[dict] = None
     representative_tiles: List[dict] = field(default_factory=list)
     viz_interval_seconds: float = 3600.0
+    # early_stopping_score: "val_loss" (default) | "composite"
+    # composite = w_loss * val_loss - w_iou * val_iou (lower is better)
+    early_stopping_score: str = "val_loss"
+    early_stopping_composite_loss_weight: float = 1.0
+    early_stopping_composite_iou_weight: float = 1.0
 
 
 @dataclass
@@ -75,7 +80,8 @@ class _EpochTracker:
     best_val_loss: float = float("inf")
     best_val_mae: float = float("inf")
     best_val_iou: float = 0.0
-    best_val_loss_for_early_stop: float = float("inf")
+    best_selection_score: float = float("inf")
+    best_early_stop_score: float = float("inf")
     early_stopping_counter: int = 0
     baseline_mae: Optional[float] = None
     encoder_unfrozen: bool = False
@@ -101,7 +107,14 @@ class _EpochTracker:
         tracker = cls()
         tracker.metrics_history = copy.deepcopy(state["metrics_history"])
         tracker.early_stopping_counter = int(state["early_stopping_counter"])
-        tracker.best_val_loss_for_early_stop = float(state["best_val_loss_for_early_stop"])
+        bes = state.get("best_early_stop_score")
+        tracker.best_early_stop_score = float(
+            bes if bes is not None else state["best_val_loss_for_early_stop"],
+        )
+        bss = state.get("best_selection_score")
+        tracker.best_selection_score = float(
+            bss if bss is not None else state["best_val_loss"],
+        )
         tracker.best_val_loss = float(state["best_val_loss"])
         tracker.best_val_mae = float(state["best_val_mae"])
         tracker.best_val_iou = float(state["best_val_iou"])
@@ -112,6 +125,20 @@ class _EpochTracker:
 
 
 SAVE_THROTTLE_SECONDS = 3 * 60
+
+
+def _compute_selection_score(
+    val_metrics: dict,
+    score_mode: str,
+    w_loss: float,
+    w_iou: float,
+) -> float:
+    """Lower is better. composite = w_loss * val_loss - w_iou * val_iou."""
+    vl = float(val_metrics["val_loss"])
+    vi = float(val_metrics.get("val_iou", 0.0))
+    if score_mode == "composite":
+        return w_loss * vl - w_iou * vi
+    return vl
 
 
 def _build_epoch_train_loader(
@@ -133,7 +160,9 @@ def _build_training_loop_state(tracker: _EpochTracker, epoch: int) -> Dict[str, 
     return {
         "metrics_history": {k: list(v) for k, v in tracker.metrics_history.items()},
         "early_stopping_counter": int(tracker.early_stopping_counter),
-        "best_val_loss_for_early_stop": float(tracker.best_val_loss_for_early_stop),
+        "best_val_loss_for_early_stop": float(tracker.best_early_stop_score),
+        "best_early_stop_score": float(tracker.best_early_stop_score),
+        "best_selection_score": float(tracker.best_selection_score),
         "best_val_loss": float(tracker.best_val_loss),
         "best_val_mae": float(tracker.best_val_mae),
         "best_val_iou": float(tracker.best_val_iou),
@@ -172,22 +201,26 @@ def _handle_optuna_pruning(
 
 
 def _update_early_stopping(
-    tracker: _EpochTracker, val_loss: float,
-    patience: Optional[int], min_delta: float, epoch: int,
+    tracker: _EpochTracker,
+    score: float,
+    patience: Optional[int],
+    min_delta: float,
+    epoch: int,
+    score_label: str,
 ) -> bool:
     if not patience:
         tracker.metrics_history["early_stop_counter"].append(0)
         return False
-    if val_loss < tracker.best_val_loss_for_early_stop - min_delta:
-        tracker.best_val_loss_for_early_stop = val_loss
+    if score < tracker.best_early_stop_score - min_delta:
+        tracker.best_early_stop_score = score
         tracker.early_stopping_counter = 0
     else:
         tracker.early_stopping_counter += 1
     tracker.metrics_history["early_stop_counter"].append(tracker.early_stopping_counter)
     if tracker.early_stopping_counter >= patience:
         logger.info(
-            "EARLY STOP: No improvement for %s epochs. epoch=%s val_loss=%.6f best_val_loss=%.6f",
-            patience, epoch, val_loss, tracker.best_val_loss_for_early_stop,
+            "EARLY STOP: No improvement for %s epochs. epoch=%s %s=%.6f best_%s=%.6f",
+            patience, epoch, score_label, score, score_label, tracker.best_early_stop_score,
         )
         return True
     return False
@@ -239,13 +272,15 @@ def _save_best_model_and_viz(
     lr_scheduler: Optional[Any],
     val_metrics: dict, epoch: int,
     cfg: TrainingLoopConfig, trial: Optional[Any],
+    selection_score: float,
 ) -> None:
     import mlflow
     import matplotlib.pyplot as plt
 
-    prev_best = tracker.best_val_loss
-    if val_metrics["val_loss"] >= prev_best:
+    prev_sel = tracker.best_selection_score
+    if selection_score >= prev_sel:
         return
+    tracker.best_selection_score = selection_score
     tracker.best_val_loss = val_metrics["val_loss"]
     tracker.best_val_mae = val_metrics["val_mae"]
     tracker.best_val_iou = val_metrics.get("val_iou", 0.0)
@@ -264,9 +299,11 @@ def _save_best_model_and_viz(
         if trial is None:
             _log_best_tile_figures(tracker, model, cfg, plt, mlflow)
         tracker.last_time_saved = time.time()
+    label = "selection" if cfg.early_stopping_score == "composite" else "val_loss"
     logger.info(
-        "BEST epoch=%s val_loss=%.6f (prev_best=%.6f) val_mae=%.6f val_iou=%.6f%s",
-        epoch, tracker.best_val_loss, prev_best, tracker.best_val_mae, tracker.best_val_iou,
+        "BEST epoch=%s %s=%.6f (prev=%.6f) val_loss=%.6f val_mae=%.6f val_iou=%.6f%s",
+        epoch, label, selection_score, prev_sel, tracker.best_val_loss, tracker.best_val_mae,
+        tracker.best_val_iou,
         " (saved)" if may_save else " (not saved, throttle)",
     )
 
@@ -373,6 +410,13 @@ def _log_epoch_summary(
         pct = (improvement / baseline * 100.0) if baseline > 0 else 0.0
         summary += " baseline_mae=%.6f improvement=%+.6f (%+.1f%%)"
         args.extend([baseline, improvement, pct])
+    illum_parts = []
+    for tag in ("sun", "shadow", "mixed", "ambiguous"):
+        key = f"val_iou_{tag}"
+        if key in val_metrics:
+            illum_parts.append(f"{tag}={val_metrics[key]:.3f}(n={int(val_metrics.get(f'val_count_{tag}', 0))})")
+    if illum_parts:
+        summary += " val_iou[" + " ".join(illum_parts) + "]"
     logger.info(summary, *args)
 
 
@@ -446,6 +490,12 @@ def run_training_loop(
     import mlflow
     import matplotlib.pyplot as plt
 
+    tr_cfg = config["training"]
+    escore = tr_cfg.get("early_stopping_score", "val_loss")
+    if escore not in ("val_loss", "composite"):
+        raise ValueError(
+            f'training.early_stopping_score must be "val_loss" or "composite", got {escore!r}',
+        )
     cfg = TrainingLoopConfig(
         targets_dir=targets_dir, layer_registry=layer_registry,
         tile_size=tile_size,
@@ -458,9 +508,17 @@ def run_training_loop(
         config_path=config_path, mode=mode, config_snapshot=config_snapshot,
         representative_tiles=representative_tiles or [],
         viz_interval_seconds=viz_interval_seconds,
+        early_stopping_score=escore,
+        early_stopping_composite_loss_weight=float(
+            tr_cfg.get("early_stopping_composite_loss_weight", 1.0),
+        ),
+        early_stopping_composite_iou_weight=float(
+            tr_cfg.get("early_stopping_composite_iou_weight", 1.0),
+        ),
     )
     num_epochs = config["training"]["num_epochs"]
     unfreeze_after_epoch = config["model"].get("encoder", {}).get("unfreeze_after_epoch", 0)
+    change_lr_at_unfreeze_ratio = config["model"].get("encoder", {}).get("change_lr_at_unfreeze_ratio")
     max_overfit_gap_ratio = config["training"].get("max_overfit_gap_ratio")
 
     if resume_state:
@@ -483,7 +541,7 @@ def run_training_loop(
             current_train_loader = _build_epoch_train_loader(
                 train_tiles, val_tiles, cfg.train_subsample_ratio, epoch, create_dataloaders_fn,
             )
-        _maybe_unfreeze_encoder(model, optimizer, tracker, epoch, unfreeze_after_epoch)
+        _maybe_unfreeze_encoder(model, optimizer, tracker, epoch, unfreeze_after_epoch, change_lr_at_unfreeze_ratio)
 
         train_metrics = train_one_epoch(
             model, current_train_loader, criterion, optimizer, device, epoch,
@@ -508,8 +566,17 @@ def run_training_loop(
             mlflow.log_metric("learning_rate", optimizer.param_groups[0]["lr"], step=epoch)
         tracker.metrics_history["learning_rate"].append(float(optimizer.param_groups[0]["lr"]))
 
+        selection_score = _compute_selection_score(
+            val_metrics,
+            cfg.early_stopping_score,
+            cfg.early_stopping_composite_loss_weight,
+            cfg.early_stopping_composite_iou_weight,
+        )
+        mlflow.log_metric("val_selection_score", selection_score, step=epoch)
+
+        score_label = "val_selection_score" if cfg.early_stopping_score == "composite" else "val_loss"
         should_stop = _update_early_stopping(
-            tracker, val_metrics["val_loss"], cfg.early_stopping_patience, cfg.early_stopping_min_delta, epoch,
+            tracker, selection_score, cfg.early_stopping_patience, cfg.early_stopping_min_delta, epoch, score_label,
         )
         if not should_stop:
             should_stop = _check_overfit_gap(
@@ -522,7 +589,9 @@ def run_training_loop(
         if trial is None:
             _track_best_tiles(tracker, val_result)
 
-        _save_best_model_and_viz(tracker, model, optimizer, lr_scheduler, val_metrics, epoch, cfg, trial)
+        _save_best_model_and_viz(
+            tracker, model, optimizer, lr_scheduler, val_metrics, epoch, cfg, trial, selection_score,
+        )
         _log_epoch_summary(tracker, train_metrics, val_metrics, epoch, num_epochs, cfg.early_stopping_patience)
         _log_loss_plot(tracker, cfg, mlflow, plt)
         if trial is None:
@@ -550,15 +619,20 @@ def run_training_loop(
 def _maybe_unfreeze_encoder(
     model: nn.Module, optimizer: torch.optim.Optimizer,
     tracker: _EpochTracker, epoch: int, unfreeze_after_epoch: int,
+    change_lr_at_unfreeze_ratio: Optional[float] = None,
 ) -> None:
     if (unfreeze_after_epoch > 0 and epoch == unfreeze_after_epoch
             and hasattr(model, "unfreeze_encoder") and not tracker.encoder_unfrozen):
         logger.info("Unfreezing encoder at epoch %s", epoch)
         model.unfreeze_encoder()
         tracker.encoder_unfrozen = True
-        for param_group in optimizer.param_groups:
-            param_group["lr"] = param_group["lr"] * 0.1
-        logger.info("Reduced learning rate to %s for fine-tuning", optimizer.param_groups[0]["lr"])
+        if change_lr_at_unfreeze_ratio is not None:
+            for param_group in optimizer.param_groups:
+                param_group["lr"] = param_group["lr"] * change_lr_at_unfreeze_ratio
+            logger.info(
+                "Scaled learning rate by %.3f to %s for fine-tuning",
+                change_lr_at_unfreeze_ratio, optimizer.param_groups[0]["lr"],
+            )
 
 
 def _record_metrics(tracker: _EpochTracker, epoch: int, train_metrics: dict, val_metrics: dict) -> None:
@@ -567,6 +641,10 @@ def _record_metrics(tracker: _EpochTracker, epoch: int, train_metrics: dict, val
     tracker.metrics_history["val_loss"].append(val_metrics["val_loss"])
     tracker.metrics_history["val_mae"].append(val_metrics["val_mae"])
     tracker.metrics_history["val_iou"].append(val_metrics["val_iou"])
+    for key, value in val_metrics.items():
+        if not (key.startswith("val_iou_") or key.startswith("val_count_")):
+            continue
+        tracker.metrics_history.setdefault(key, []).append(float(value))
     if "val_baseline_mae" in val_metrics:
         if tracker.baseline_mae is None:
             tracker.baseline_mae = val_metrics["val_baseline_mae"]
@@ -581,6 +659,7 @@ def _log_loss_plot(tracker: _EpochTracker, cfg: TrainingLoopConfig, mlflow, plt)
         tracker.metrics_history["train_loss"],
         tracker.metrics_history["val_loss"],
         learning_rate=tracker.metrics_history["learning_rate"],
+        val_iou=tracker.metrics_history.get("val_iou"),
     )
     mlflow.log_figure(loss_fig, "plots/loss.png")
     if cfg.loss_plot_path is not None:

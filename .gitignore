@@ -48,9 +48,12 @@ htmlcov/
 *.qgz
 *.qml
 
-# MLflow
-# mlruns/
-# mlartifacts/
+# MLflow (local experiment tracking — do not commit)
+mlruns/
+mlartifacts/
+
+# Local training logs
+logs/
 
 # Optuna (legacy output folder; results now go under data/)
 optuna_results/

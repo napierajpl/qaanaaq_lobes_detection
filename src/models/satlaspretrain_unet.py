@@ -150,37 +150,42 @@ class SatlasPretrainUNet(nn.Module):
         if freeze_encoder:
             self._freeze_encoder()
 
+    _MODEL_IDENTIFIERS = {
+        "resnet50": "Sentinel2_Resnet50_SI_RGB",
+        "resnet152": "Sentinel2_Resnet152_SI_RGB",
+        "swin_v2_base": "Aerial_SwinB_SI",
+        "swin_v2_tiny": "Aerial_SwinT_SI",
+    }
+
     def _load_encoder(self, encoder_name: str, pretrained: bool) -> nn.Module:
-        """Load pretrained encoder from SatlasPretrain."""
         if not SATLASPRETRAIN_AVAILABLE:
             raise ImportError(
                 "satlaspretrain-models is not installed. "
                 "Install it with: pip install satlaspretrain-models"
             )
 
-        weights_manager = satlaspretrain_models.Weights()
-
-        # Map encoder names to model identifiers
-        # For aerial imagery (0.2m/pixel), use Aerial models
-        # For ResNet, fall back to Sentinel-2 models (closest match)
-        model_identifiers = {
-            "resnet50": "Sentinel2_Resnet50_SI_RGB",  # Sentinel-2 RGB (closest to aerial RGB)
-            "resnet152": "Sentinel2_Resnet152_SI_RGB",
-            "swin_v2_base": "Aerial_SwinB_SI",  # Aerial model (best for high-res)
-            "swin_v2_tiny": "Aerial_SwinT_SI",  # Aerial model (best for high-res)
-        }
-
-        if encoder_name not in model_identifiers:
+        if encoder_name not in self._MODEL_IDENTIFIERS:
             raise ValueError(
                 f"Unknown encoder: {encoder_name}. "
-                f"Supported: {list(model_identifiers.keys())}"
+                f"Supported: {list(self._MODEL_IDENTIFIERS.keys())}"
             )
 
-        model_id = model_identifiers[encoder_name]
+        model_id = self._MODEL_IDENTIFIERS[encoder_name]
         logger.info(f"Loading SatlasPretrain encoder: {model_id} (pretrained={pretrained})")
 
-        # Load backbone only (no FPN, no head)
-        encoder = weights_manager.get_pretrained_model(model_id, fpn=False)
+        if pretrained:
+            weights_manager = satlaspretrain_models.Weights()
+            encoder = weights_manager.get_pretrained_model(model_id, fpn=False)
+        else:
+            from satlaspretrain_models.utils import SatlasPretrain_weights
+            info = SatlasPretrain_weights[model_id]
+            encoder = satlaspretrain_models.model.Model(
+                num_channels=info["num_channels"],
+                multi_image=info["multi_image"],
+                backbone=info["backbone"],
+                fpn=False,
+                weights=None,
+            )
 
         return encoder
 
@@ -205,7 +210,7 @@ class SatlasPretrainUNet(nn.Module):
 
     def _build_decoder(self, encoder_dims: list[int], dropout: float) -> nn.ModuleDict:
         """Build U-Net decoder matching encoder dimensions."""
-        from src.models.architectures import DoubleConv
+        from src.models.architectures import DoubleConv, UpsampleConv
 
         decoder = nn.ModuleDict()
 
@@ -214,16 +219,16 @@ class SatlasPretrainUNet(nn.Module):
 
         # Decoder blocks (upsampling + skip connections)
         # Reverse order: from deepest to shallowest
-        decoder["up4"] = nn.ConvTranspose2d(encoder_dims[3] * 2, encoder_dims[3], kernel_size=2, stride=2)
+        decoder["up4"] = UpsampleConv(encoder_dims[3] * 2, encoder_dims[3])
         decoder["dec4"] = DoubleConv(encoder_dims[3] + encoder_dims[3], encoder_dims[3], dropout=dropout)
 
-        decoder["up3"] = nn.ConvTranspose2d(encoder_dims[3], encoder_dims[2], kernel_size=2, stride=2)
+        decoder["up3"] = UpsampleConv(encoder_dims[3], encoder_dims[2])
         decoder["dec3"] = DoubleConv(encoder_dims[2] + encoder_dims[2], encoder_dims[2], dropout=dropout)
 
-        decoder["up2"] = nn.ConvTranspose2d(encoder_dims[2], encoder_dims[1], kernel_size=2, stride=2)
+        decoder["up2"] = UpsampleConv(encoder_dims[2], encoder_dims[1])
         decoder["dec2"] = DoubleConv(encoder_dims[1] + encoder_dims[1], encoder_dims[1], dropout=dropout)
 
-        decoder["up1"] = nn.ConvTranspose2d(encoder_dims[1], encoder_dims[0], kernel_size=2, stride=2)
+        decoder["up1"] = UpsampleConv(encoder_dims[1], encoder_dims[0])
         decoder["dec1"] = DoubleConv(encoder_dims[0] + encoder_dims[0], encoder_dims[0], dropout=dropout)
 
         return decoder

@@ -32,6 +32,14 @@ Code quality beats speed. If rules conflict or requirements are unclear, stop an
 - Check if similar functionality exists. Prefer reuse or refactor over duplication.
 - **Personal/experimental**: place in `personal/` (gitignored). Do not treat as production code. Implementation plans and working .md that are not user docs go in personal folder.
 
+## Local dev machine
+
+- **OS**: Windows 10, shell is **git bash**.
+- **CPU**: 16 cores.
+- **RAM**: ~126 GB.
+- **GPU**: NVIDIA GeForce RTX 4070 Ti SUPER, **16 GB VRAM**.
+- Training runs on CUDA. When training is active the GPU is busy; prefer CPU for side tasks or check GPU availability first.
+
 ## CI/CD and portability
 
 - Assume **GitLab CI/CD** and/or **Docker**. Use relative paths, env vars, config, **pathlib**. Assume **git bash** and GitLab. No absolute local paths or OS-specific assumptions.

@@ -61,6 +61,81 @@ derived_layers:
       sigma: 5.0
       alignment_power: 5
 
+  surface_roughness_5:
+    transform: surface_roughness
+    production:
+      inputs:
+        rgb: "data/raw/raster/imagery/qaanaaq_rgb_0_2m.tif"
+      output: "data/processed/raster/surface_roughness_5_channel.tif"
+    dev:
+      inputs:
+        rgb: "data/processed/raster/dev/qaanaaq_rgb_0_2m_cropped1024x1024.tif"
+      output: "data/processed/raster/dev/surface_roughness_5_channel_cropped1024x1024.tif"
+    params:
+      window_size: 5
+
+  surface_roughness_11:
+    transform: surface_roughness
+    production:
+      inputs:
+        rgb: "data/raw/raster/imagery/qaanaaq_rgb_0_2m.tif"
+      output: "data/processed/raster/surface_roughness_channel.tif"
+    dev:
+      inputs:
+        rgb: "data/processed/raster/dev/qaanaaq_rgb_0_2m_cropped1024x1024.tif"
+      output: "data/processed/raster/dev/surface_roughness_channel_cropped1024x1024.tif"
+    params:
+      window_size: 11
+
+  surface_roughness_21:
+    transform: surface_roughness
+    production:
+      inputs:
+        rgb: "data/raw/raster/imagery/qaanaaq_rgb_0_2m.tif"
+      output: "data/processed/raster/surface_roughness_21_channel.tif"
+    dev:
+      inputs:
+        rgb: "data/processed/raster/dev/qaanaaq_rgb_0_2m_cropped1024x1024.tif"
+      output: "data/processed/raster/dev/surface_roughness_21_channel_cropped1024x1024.tif"
+    params:
+      window_size: 21
+
+  slope_magnitude_dem:
+    transform: slope_magnitude_dem
+    production:
+      inputs:
+        dem: "data/processed/raster/dem_from_arcticDEM_resampled.tif"
+      output: "data/processed/raster/slope_magnitude_dem.tif"
+    dev:
+      inputs:
+        dem: "data/processed/raster/dev/dem_from_arcticDEM_cropped1024x1024_resampled.tif"
+      output: "data/processed/raster/dev/slope_magnitude_dem_cropped1024x1024.tif"
+    params: {}
+
+  slope_aspect_sin:
+    transform: slope_aspect_sin
+    production:
+      inputs:
+        dem: "data/processed/raster/dem_from_arcticDEM_resampled.tif"
+      output: "data/processed/raster/slope_aspect_sin.tif"
+    dev:
+      inputs:
+        dem: "data/processed/raster/dev/dem_from_arcticDEM_cropped1024x1024_resampled.tif"
+      output: "data/processed/raster/dev/slope_aspect_sin_cropped1024x1024.tif"
+    params: {}
+
+  slope_aspect_cos:
+    transform: slope_aspect_cos
+    production:
+      inputs:
+        dem: "data/processed/raster/dem_from_arcticDEM_resampled.tif"
+      output: "data/processed/raster/slope_aspect_cos.tif"
+    dev:
+      inputs:
+        dem: "data/processed/raster/dev/dem_from_arcticDEM_cropped1024x1024_resampled.tif"
+      output: "data/processed/raster/dev/slope_aspect_cos_cropped1024x1024.tif"
+    params: {}
+
 # Tile sources: which raster to tile for each layer (per mode).
 # All layers are tiled into separate directories with --no-organize (flat tile_NNNN.tif).
 # "targets" is special — always tiled but not an input layer.
@@ -70,12 +145,24 @@ tile_sources:
     dem: "data/processed/raster/dem_from_arcticDEM_resampled.tif"
     slope: "data/processed/raster/slope_from_dem_resampled.tif"
     slope_stripes: "data/processed/raster/slope_stripes_channel.tif"
+    surface_roughness_5: "data/processed/raster/surface_roughness_5_channel.tif"
+    surface_roughness_11: "data/processed/raster/surface_roughness_channel.tif"
+    surface_roughness_21: "data/processed/raster/surface_roughness_21_channel.tif"
+    slope_magnitude_dem: "data/processed/raster/slope_magnitude_dem.tif"
+    slope_aspect_sin: "data/processed/raster/slope_aspect_sin.tif"
+    slope_aspect_cos: "data/processed/raster/slope_aspect_cos.tif"
     targets: "data/processed/raster/rasterized_lobes_raw_by_code_proximity20px.tif"
   dev:
     rgb: "data/processed/raster/dev/qaanaaq_rgb_0_2m_cropped1024x1024.tif"
     dem: "data/processed/raster/dev/dem_from_arcticDEM_cropped1024x1024_resampled.tif"
     slope: "data/processed/raster/dev/slope_from_dem_cropped1024x1024_resampled.tif"
     slope_stripes: "data/processed/raster/dev/slope_stripes_channel_cropped1024x1024.tif"
+    surface_roughness_5: "data/processed/raster/dev/surface_roughness_5_channel_cropped1024x1024.tif"
+    surface_roughness_11: "data/processed/raster/dev/surface_roughness_channel_cropped1024x1024.tif"
+    surface_roughness_21: "data/processed/raster/dev/surface_roughness_21_channel_cropped1024x1024.tif"
+    slope_magnitude_dem: "data/processed/raster/dev/slope_magnitude_dem_cropped1024x1024.tif"
+    slope_aspect_sin: "data/processed/raster/dev/slope_aspect_sin_cropped1024x1024.tif"
+    slope_aspect_cos: "data/processed/raster/dev/slope_aspect_cos_cropped1024x1024.tif"
     targets: "data/processed/raster/dev/rasterized_lobes_raw_by_code_cropped1024x1024_proximity20px.tif"
 
 tiling:

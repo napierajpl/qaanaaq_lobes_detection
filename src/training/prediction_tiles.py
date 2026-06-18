@@ -102,20 +102,31 @@ def _add_proximity_scale_and_extrema(
     max_rc = np.unravel_index(max_idx, data.shape)
     ax.scatter(min_rc[1], min_rc[0], marker="x", s=100, c="black", linewidths=2, zorder=5)
     ax.scatter(max_rc[1], max_rc[0], marker="x", s=100, c="black", linewidths=2, zorder=5)
-    ax.text(min_rc[1], min_rc[0] - 13, f"{min_val:.1f}", color="black", fontsize=8, ha="center", va="top", zorder=6)
-    ax.text(max_rc[1], max_rc[0] + 13, f"{max_val:.1f}", color="black", fontsize=8, ha="center", va="bottom", zorder=6)
+    h, w = data.shape[:2]
+    for rc, val in [(min_rc, min_val), (max_rc, max_val)]:
+        r, c = rc[0], rc[1]
+        x_off = 12 if c < w * 0.75 else -12
+        y_off = -16 if r > h * 0.25 else 16
+        ha = "left" if x_off > 0 else "right"
+        va = "bottom" if y_off < 0 else "top"
+        ax.text(
+            c + x_off, r + y_off, f"{val:.1f}",
+            color="black", fontsize=8, fontweight="bold",
+            ha=ha, va=va, zorder=6,
+            bbox=dict(boxstyle="round,pad=0.15", facecolor="white", alpha=0.7, edgecolor="none"),
+        )
 
 
 def _infer_tile_size(layer_registry: LayerRegistry, tiles: List[dict], default: int) -> int:
     if not tiles:
         return default
-    layers = layer_registry.enabled_layers
-    if not layers:
+    file_layers = [l for l in layer_registry.enabled_layers if not l.is_metadata]
+    if not file_layers:
         return default
     tile_id = tiles[0].get("tile_id", "")
     if not tile_id:
         return default
-    path = layers[0].tile_dir / f"{tile_id}.tif"
+    path = file_layers[0].tile_dir / f"{tile_id}.tif"
     if path.exists():
         with rasterio.open(path) as src:
             if src.height == src.width:

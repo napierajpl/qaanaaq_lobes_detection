@@ -22,6 +22,26 @@ class BCELossWithPosWeight(nn.Module):
         return (bce * w).mean()
 
 
+class BCEPlusSoftDiceLoss(nn.Module):
+    """Weighted BCE + soft Dice (differentiable) for binary segmentation."""
+
+    def __init__(self, pos_weight: float, dice_lambda: float = 0.5, smooth: float = 1e-6):
+        super().__init__()
+        self.bce = BCELossWithPosWeight(pos_weight)
+        self.dice_lambda = float(dice_lambda)
+        self.smooth = float(smooth)
+
+    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        bce = self.bce(pred, target)
+        p = pred.clamp(1e-7, 1.0 - 1e-7)
+        t = target
+        inter = (p * t).sum()
+        dice = (2.0 * inter + self.smooth) / (p.sum() + t.sum() + self.smooth)
+        soft_dice = 1.0 - dice
+        w = self.dice_lambda
+        return (1.0 - w) * bce + w * soft_dice
+
+
 class BCEWithLabelSmoothing(nn.Module):
     """BCE with optional label smoothing to reduce overfitting to hard 0/1 targets."""
 

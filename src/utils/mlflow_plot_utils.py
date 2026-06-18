@@ -56,6 +56,32 @@ def build_config_summary(params_dir: Path) -> str:
     return " | ".join(parts)
 
 
+def build_config_extra_lines(params_dir: Path) -> list[str]:
+    import re
+    enabled_files = sorted(params_dir.glob("layers.*.enabled"))
+    channels: list[str] = []
+    for f in enabled_files:
+        val = f.read_text(encoding="utf-8").strip().lower()
+        if val in ("true", "1"):
+            m = re.match(r"layers\.(.+)\.enabled", f.name)
+            if m:
+                channels.append(m.group(1))
+    lines = ["channels:"]
+    lines.extend(f"  + {ch}" for ch in channels)
+
+    aug = read_param(params_dir, "data.augmentation")
+    aug_on = aug and aug.strip().lower() in ("true", "1")
+    lines.append(f"augmentation: {'on' if aug_on else 'off'}")
+
+    bg_ratio_str = read_param(params_dir, "data.background_ratio")
+    bg_ratio = float(bg_ratio_str) if bg_ratio_str else 0.0
+    if bg_ratio > 0:
+        lines.append(f"background: {bg_ratio:.0%} of train set")
+    else:
+        lines.append("background: off")
+    return lines
+
+
 def early_stop_counter_from_val_loss(val_loss: list[float], min_delta: float = 1e-5) -> list[int]:
     counter = []
     best = float("inf")

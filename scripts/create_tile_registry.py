@@ -83,6 +83,18 @@ def main():
         default=None,
         help="Research boundary vector (e.g. data/raw/vector/research_boundary.shp). Adds inside_boundary to each tile.",
     )
+    parser.add_argument(
+        "--rgb-dir",
+        type=Path,
+        default=None,
+        help="Directory with RGB tiles. When set, scans each tile for whiteness and stores is_white in filtering.",
+    )
+    parser.add_argument(
+        "--white-threshold",
+        type=float,
+        default=0.95,
+        help="Fraction of white pixels above which a tile is marked white (default: 0.95).",
+    )
 
     args = parser.parse_args()
 
@@ -125,6 +137,14 @@ def main():
         boundary_path = resolve_path(args.boundary, project_root)
         registry.add_boundary_info(boundary_path)
         registry.save()
+
+    if args.rgb_dir:
+        rgb_dir_resolved = resolve_path(args.rgb_dir, project_root)
+        if rgb_dir_resolved.is_dir():
+            registry.add_whiteness_info(rgb_dir_resolved, white_threshold=args.white_threshold)
+            registry.save()
+        else:
+            logger.warning(f"RGB directory not found: {rgb_dir_resolved}, skipping whiteness scan")
 
     logger.info(f"Tile registry created successfully: {registry_path}")
     logger.info(f"Total tiles in registry: {len(registry.registry['tiles'])}")

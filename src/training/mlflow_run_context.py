@@ -24,6 +24,22 @@ def _fmt_config_value(v: Any) -> str:
     return str(v)
 
 
+def _build_loss_function_label(config: dict) -> str:
+    tr = config.get("training", {})
+    loss_fn = tr.get("loss_function", "?")
+    if loss_fn == "bce":
+        pos_weight = tr.get("bce_pos_weight")
+        if pos_weight is not None and pos_weight != 1.0:
+            return f"bce(pos_w={pos_weight})"
+    return loss_fn
+
+
+def _build_channels_label(config: dict) -> str:
+    layers = config.get("layers", {})
+    enabled = [name for name, spec in layers.items() if spec.get("enabled", False)]
+    return "+".join(enabled) if enabled else "?"
+
+
 def build_loss_plot_options(
     config: dict,
     num_train_tiles: int,
@@ -36,6 +52,10 @@ def build_loss_plot_options(
     da = config.get("data", {})
     target_mode = (config.get("target_mode") or "proximity").lower()
     out_act = "sigmoid" if target_mode == "binary" else config.get("model", {}).get("output_activation", "?")
+    loss_label = _build_loss_function_label(config)
+    channels_label = _build_channels_label(config)
+    aug_on = da.get("augmentation", False)
+    bg_ratio = da.get("background_ratio", 0.0)
     parts = [
         f"arch={config.get('model', {}).get('architecture', '?')}",
         f"drop={_fmt_config_value(config.get('model', {}).get('dropout'))}",
@@ -48,12 +68,21 @@ def build_loss_plot_options(
         f"batch={tr.get('batch_size', '?')}",
         f"ep={tr.get('num_epochs', '?')}",
         f"lr={_fmt_config_value(tr.get('learning_rate'))}",
-        f"loss={tr.get('loss_function', '?')}",
+        f"loss={loss_label}",
         f"tile={da.get('tile_size', '?')}",
         f"train_split={_fmt_config_value(da.get('train_split'))}",
     ]
+    channel_names = channels_label.split("+")
+    extra_lines = ["channels:"]
+    extra_lines.extend(f"  + {ch}" for ch in channel_names)
+    extra_lines.append(f"augmentation: {'on' if aug_on else 'off'}")
+    if bg_ratio > 0:
+        extra_lines.append(f"background: {bg_ratio:.0%} of train set")
+    else:
+        extra_lines.append("background: off")
     return {
         "config_summary": " | ".join(parts),
+        "config_extra_lines": extra_lines,
         "num_train_tiles": num_train_tiles,
         "num_val_tiles": num_val_tiles,
         "early_stopping_patience": early_stopping_patience,

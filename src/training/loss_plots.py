@@ -65,6 +65,26 @@ def _plot_learning_rate_axis(
     ax.grid(True, alpha=0.3)
 
 
+def _plot_iou_axis(
+    ax: plt.Axes,
+    epochs: List[int],
+    val_iou: Optional[List[float]],
+) -> None:
+    iou_values = val_iou or []
+    if iou_values:
+        n = min(len(epochs), len(iou_values))
+        x = epochs[:n]
+        y = iou_values[:n]
+        ax.plot(x, y, color='green', linewidth=1.6, marker='.', markersize=3, label='Val IoU')
+        iou_min, iou_max = _calculate_smart_ylim(y, lower_percentile=0.0, upper_percentile=100.0, padding=0.05)
+        ax.set_ylim(bottom=max(0.0, iou_min), top=iou_max)
+        ax.legend(loc='best', fontsize=8)
+    ax.set_ylabel('IoU', fontsize=10)
+    x_lo, x_hi = _xlim_epochs(epochs)
+    ax.set_xlim(left=x_lo, right=x_hi)
+    ax.grid(True, alpha=0.3)
+
+
 def plot_mae_comparison(
     epochs: List[int],
     model_mae: List[float],
@@ -98,11 +118,12 @@ def plot_loss_simple(
     train_loss: List[float],
     val_loss: List[float],
     learning_rate: Optional[List[float]] = None,
+    val_iou: Optional[List[float]] = None,
     output_path: Optional[Path] = None,
 ) -> plt.Figure:
-    fig, (ax, ax_lr) = plt.subplots(
-        2, 1, figsize=(10, 7.2), sharex=True,
-        gridspec_kw={"height_ratios": [5, 1]},
+    fig, (ax, ax_iou, ax_lr) = plt.subplots(
+        3, 1, figsize=(10, 8), sharex=True,
+        gridspec_kw={"height_ratios": [5, 1, 1]},
     )
     ax.plot(epochs, train_loss, 'b-', linewidth=2, label='Train Loss', marker='o', markersize=4)
     ax.plot(epochs, val_loss, 'r-', linewidth=2, label='Val Loss', marker='s', markersize=4)
@@ -115,6 +136,7 @@ def plot_loss_simple(
     ax.set_xlim(left=x_lo, right=x_hi)
     ax.legend(loc='best', fontsize=10)
     ax.grid(True, alpha=0.3)
+    _plot_iou_axis(ax_iou, epochs, val_iou)
     _plot_learning_rate_axis(ax_lr, epochs, learning_rate)
     plt.tight_layout()
     if output_path:
@@ -133,6 +155,7 @@ def plot_loss(
     early_stopping_patience: Optional[int] = None,
     early_stopping_min_delta: Optional[float] = None,
     config_summary: Optional[str] = None,
+    config_extra_lines: Optional[List[str]] = None,
     num_train_tiles: Optional[int] = None,
     num_val_tiles: Optional[int] = None,
     freeze_encoder: Optional[bool] = None,
@@ -141,10 +164,11 @@ def plot_loss(
     training_duration_seconds: Optional[float] = None,
     run_intention: Optional[str] = None,
     learning_rate: Optional[List[float]] = None,
+    val_iou: Optional[List[float]] = None,
 ) -> plt.Figure:
-    fig, (ax, ax_lr) = plt.subplots(
-        2, 1, figsize=(10, 7.2), sharex=True,
-        gridspec_kw={"height_ratios": [5, 1]},
+    fig, (ax, ax_iou, ax_lr) = plt.subplots(
+        3, 1, figsize=(10, 8), sharex=True,
+        gridspec_kw={"height_ratios": [5, 1, 1]},
     )
     ax.plot(epochs, train_loss, 'b-', linewidth=2, label='Train Loss', marker='o', markersize=4)
     ax.plot(epochs, val_loss, 'r-', linewidth=2, label='Val Loss', marker='s', markersize=4)
@@ -176,14 +200,16 @@ def plot_loss(
         ax2.tick_params(axis='y', labelcolor='darkgreen', labelsize=8)
     ax.legend(loc='upper right', fontsize=9)
     ax.grid(True, alpha=0.3)
+    _plot_iou_axis(ax_iou, epochs, val_iou)
     _plot_learning_rate_axis(ax_lr, epochs, learning_rate)
     info_lines = _build_loss_plot_info_lines(
         early_stopping_patience, early_stop_counter, early_stopping_min_delta,
         config_summary, num_train_tiles, num_val_tiles,
         training_start_datetime, training_duration_seconds,
+        config_extra_lines=config_extra_lines,
     )
     if info_lines:
-        fig.subplots_adjust(left=0.28, bottom=0.12, right=0.88, top=0.92)
+        fig.subplots_adjust(left=0.28, bottom=0.10, right=0.88, top=0.92)
         if early_stopping_patience is not None and early_stop_counter is not None and len(early_stop_counter) == len(epochs):
             ax2.set_position(ax.get_position())
         fig.text(0.02, 0.04, '\n'.join(info_lines), fontsize=6, ha='left', va='bottom',
@@ -200,6 +226,7 @@ def _build_loss_plot_info_lines(
     early_stopping_patience, early_stop_counter, early_stopping_min_delta,
     config_summary, num_train_tiles, num_val_tiles,
     training_start_datetime, training_duration_seconds,
+    **kwargs,
 ) -> List[str]:
     info_lines: List[str] = []
     if early_stopping_patience is not None and early_stop_counter is not None:
@@ -209,6 +236,8 @@ def _build_loss_plot_info_lines(
         info_lines.append(early_note)
     if config_summary:
         info_lines.extend(s.strip() for s in config_summary.split("|") if s.strip())
+    config_extra = kwargs.get("config_extra_lines") or []
+    info_lines.extend(config_extra)
     if num_train_tiles is not None or num_val_tiles is not None:
         tiles = f"tiles: train={num_train_tiles}" if num_train_tiles is not None else "tiles:"
         if num_val_tiles is not None:
@@ -313,6 +342,7 @@ def create_training_plots(
             early_stopping_patience=opts.get('early_stopping_patience'),
             early_stopping_min_delta=opts.get('early_stopping_min_delta'),
             config_summary=opts.get('config_summary'),
+            config_extra_lines=opts.get('config_extra_lines'),
             num_train_tiles=opts.get('num_train_tiles'),
             num_val_tiles=opts.get('num_val_tiles'),
             freeze_encoder=opts.get('freeze_encoder'),
@@ -321,6 +351,7 @@ def create_training_plots(
             training_duration_seconds=opts.get('training_duration_seconds'),
             run_intention=opts.get('run_intention'),
             learning_rate=metrics_history.get('learning_rate'),
+            val_iou=metrics_history.get('val_iou'),
         )
         figures['loss'] = fig
         if output_dir:

@@ -16,6 +16,8 @@ class TestCreateCriterionSupported:
     @pytest.mark.parametrize("loss_name", SUPPORTED_LOSS_NAMES)
     def test_returns_nn_module(self, loss_name):
         config = {"loss_function": loss_name, "iou_threshold": 5.0}
+        if loss_name == "bce_dice":
+            config["bce_pos_weight"] = 5.0
         criterion = create_criterion(config)
         assert isinstance(criterion, nn.Module)
 
@@ -26,8 +28,10 @@ class TestCreateCriterionSupported:
             "iou_threshold": 5.0,
             "bce_label_smoothing": 0.1,
         }
+        if loss_name == "bce_dice":
+            config["bce_pos_weight"] = 5.0
         criterion = create_criterion(config)
-        if loss_name == "bce":
+        if loss_name in ("bce", "bce_dice"):
             pred = torch.rand(2, 1, 8, 8)
             target = torch.rand(2, 1, 8, 8)
         else:
@@ -61,6 +65,28 @@ class TestCreateCriterionSupported:
         loss = criterion(pred, target)
         assert loss.dim() == 0
         assert loss.item() >= 0.0
+
+    def test_bce_dice_requires_pos_weight(self):
+        config = {"loss_function": "bce_dice", "iou_threshold": 5.0}
+        with pytest.raises(ValueError, match="bce_pos_weight"):
+            create_criterion(config, target_mode="binary")
+
+    def test_bce_dice_binary(self):
+        from src.models.losses import BCEPlusSoftDiceLoss
+
+        config = {
+            "loss_function": "bce_dice",
+            "iou_threshold": 0.5,
+            "bce_pos_weight": 5.0,
+            "bce_dice_lambda": 0.5,
+        }
+        criterion = create_criterion(config, target_mode="binary")
+        assert isinstance(criterion, BCEPlusSoftDiceLoss)
+        pred = torch.full((2, 1, 4, 4), 0.5)
+        target = torch.zeros((2, 1, 4, 4))
+        target[:, :, :2, :] = 1.0
+        loss = criterion(pred, target)
+        assert loss.dim() == 0
 
 
 class TestCreateCriterionUnknown:

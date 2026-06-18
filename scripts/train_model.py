@@ -79,6 +79,52 @@ warnings.filterwarnings(
 )
 
 
+def _pad_channel_dim(saved: torch.Tensor, target_shape) -> Optional[torch.Tensor]:
+    """Return saved tensor padded with zeros to `target_shape` if exactly one
+    dim differs and the target dim is larger; otherwise None.
+
+    Use case: warm-starting a model that has gained an extra input channel
+    (e.g. illumination_flag added to input_adapter.dem_slope_conv). The saved
+    weights for existing channels are preserved; the new channel slot is
+    zero-initialized so the new channel contributes nothing at step 0.
+    """
+    if saved.dim() != len(target_shape):
+        return None
+    diffs = [i for i in range(saved.dim()) if saved.shape[i] != target_shape[i]]
+    if len(diffs) != 1:
+        return None
+    d = diffs[0]
+    if target_shape[d] <= saved.shape[d]:
+        return None
+    out = torch.zeros(target_shape, dtype=saved.dtype, device=saved.device)
+    slc = tuple(slice(0, s) for s in saved.shape)
+    out[slc] = saved
+    return out
+
+
+def _slice_channel_dim(saved: torch.Tensor, target_shape) -> Optional[torch.Tensor]:
+    """Return saved tensor sliced to `target_shape` if exactly one dim differs
+    and the saved dim is larger; otherwise None.
+
+    Use case: warm-starting after removing an input channel (e.g. drop
+    illumination_flag: 12ch checkpoint -> 11ch model).
+    """
+    if saved.dim() != len(target_shape):
+        return None
+    diffs = [i for i in range(saved.dim()) if saved.shape[i] != target_shape[i]]
+    if len(diffs) != 1:
+        return None
+    d = diffs[0]
+    if saved.shape[d] <= target_shape[d]:
+        return None
+    slices = tuple(
+        slice(0, target_shape[i]) if i == d else slice(None)
+        for i in range(len(target_shape))
+    )
+    out = saved[slices]
+    return out if out.shape == target_shape else None
+
+
 def train_model_with_config(
     config: dict,
     mode: str = "production",
@@ -153,6 +199,10 @@ def train_model_with_config(
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         if lr_scheduler is not None and ckpt.get("lr_scheduler_state_dict") is not None:
             lr_scheduler.load_state_dict(ckpt["lr_scheduler_state_dict"])
+            cfg_min_lr = config["training"].get("lr_scheduler_min_lr", 1e-6)
+            if hasattr(lr_scheduler, "min_lrs"):
+                lr_scheduler.min_lrs = [cfg_min_lr] * len(lr_scheduler.min_lrs)
+                logger.info("Overrode scheduler min_lrs with config value: %s", cfg_min_lr)
         resume_loop_state = ckpt.get("training_loop_state")
         if resume_loop_state is None:
             raise ValueError(
@@ -170,14 +220,54 @@ def train_model_with_config(
         if not weights_path.exists():
             raise FileNotFoundError(f"Init-weights checkpoint not found: {weights_path}")
         ckpt = load_training_checkpoint(weights_path, device)
-        model.load_state_dict(ckpt["model_state_dict"])
+        saved_state = ckpt["model_state_dict"]
+        current_state = model.state_dict()
+        compatible: dict = {}
+        padded: list = []
+        sliced: list = []
+        skipped: list = []
+        for key, param in saved_state.items():
+            if key not in current_state:
+                skipped.append(key)
+                continue
+            current = current_state[key]
+            if current.shape == param.shape:
+                compatible[key] = param
+                continue
+            padded_param = _pad_channel_dim(param, current.shape)
+            if padded_param is not None:
+                compatible[key] = padded_param
+                padded.append(f"{key} {tuple(param.shape)}->{tuple(current.shape)}")
+                continue
+            sliced_param = _slice_channel_dim(param, current.shape)
+            if sliced_param is not None:
+                compatible[key] = sliced_param
+                sliced.append(f"{key} {tuple(param.shape)}->{tuple(current.shape)}")
+                continue
+            skipped.append(key)
+        model.load_state_dict(compatible, strict=False)
         prev_epoch = ckpt.get("epoch", "?")
         prev_loss = ckpt.get("metrics", {}).get("val_loss", "?")
-        logger.info(
-            "Loaded model weights from %s (epoch %s, val_loss %s). "
-            "Optimizer, scheduler, and early stopping are fresh.",
-            weights_path, prev_epoch, prev_loss,
-        )
+        loaded_full = len(compatible) - len(padded) - len(sliced)
+        msg_parts = [
+            f"Loaded {loaded_full}/{len(saved_state)} weight tensors from {weights_path} "
+            f"(epoch {prev_epoch}, val_loss {prev_loss})."
+        ]
+        if padded:
+            msg_parts.append(
+                f"Padded {len(padded)} tensors with zero-init for new channels: {padded}."
+            )
+        if sliced:
+            msg_parts.append(
+                f"Sliced {len(sliced)} tensors to drop removed input channels: {sliced}."
+            )
+        if skipped:
+            msg_parts.append(
+                f"Skipped {len(skipped)} tensors with incompatible shape (randomly initialized): {skipped}."
+            )
+        if not padded and not sliced and not skipped:
+            msg_parts.append("Optimizer, scheduler, and early stopping are fresh.")
+        logger.info(" ".join(msg_parts))
     iou_threshold = components.iou_threshold
     early_stopping_patience = components.early_stopping_patience
     early_stopping_min_delta = components.early_stopping_min_delta

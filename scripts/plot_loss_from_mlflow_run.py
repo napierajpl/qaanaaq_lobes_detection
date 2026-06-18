@@ -13,6 +13,7 @@ from src.utils.mlflow_plot_utils import (
     read_metric_by_step,
     read_param,
     build_config_summary,
+    build_config_extra_lines,
     early_stop_counter_from_val_loss,
 )
 
@@ -66,6 +67,32 @@ def main():
     unfreeze_str = read_param(params_dir, "model.encoder.unfreeze_after_epoch")
     unfreeze_after_epoch = int(unfreeze_str) if unfreeze_str and unfreeze_str.isdigit() else None
 
+    meta_path = run_dir / "meta.yaml"
+    training_start_datetime = None
+    training_duration_seconds = None
+    if meta_path.exists():
+        meta_text = meta_path.read_text(encoding="utf-8")
+        start_ms = end_ms = None
+        for line in meta_text.splitlines():
+            if line.startswith("start_time:"):
+                val = line.split(":", 1)[1].strip()
+                start_ms = int(val) if val and val != "null" else None
+            elif line.startswith("end_time:"):
+                val = line.split(":", 1)[1].strip()
+                end_ms = int(val) if val and val != "null" else None
+        if start_ms:
+            from datetime import datetime, timezone
+            dt = datetime.fromtimestamp(start_ms / 1000.0, tz=timezone.utc)
+            training_start_datetime = dt.strftime("%Y-%m-%d %H:%M")
+        if start_ms and end_ms:
+            training_duration_seconds = (end_ms - start_ms) / 1000.0
+
+    lr_steps = read_metric_by_step(metrics_dir / "learning_rate")
+    learning_rate = [v for _, v in lr_steps] if lr_steps else None
+    iou_steps = read_metric_by_step(metrics_dir / "val_iou")
+    val_iou = [v for _, v in iou_steps] if iou_steps else None
+    config_extra_lines = build_config_extra_lines(params_dir)
+
     fig = plot_loss(
         steps,
         train_loss,
@@ -75,11 +102,16 @@ def main():
         early_stopping_patience=early_stopping_patience,
         early_stopping_min_delta=early_stopping_min_delta,
         config_summary=config_summary,
+        config_extra_lines=config_extra_lines,
         num_train_tiles=num_train_tiles,
         num_val_tiles=num_val_tiles,
         freeze_encoder=freeze_encoder,
         unfreeze_after_epoch=unfreeze_after_epoch,
         run_intention=args.intention,
+        training_start_datetime=training_start_datetime,
+        training_duration_seconds=training_duration_seconds,
+        learning_rate=learning_rate,
+        val_iou=val_iou,
     )
 
     out_path = args.output

@@ -27,12 +27,20 @@ class LayerSpec:
     normalization: str  # "rgb" | "standardize" | "segmentation" | "clip01" | "none"
     enabled: bool = True
     display: Dict = field(default_factory=dict)
+    source: str = "file"  # "file" (default) or "metadata"
+    metadata_key: Optional[str] = None
+    metadata_map: Optional[Dict[str, float]] = None
+    metadata_default: float = 0.0
 
 
 @dataclass
 class ResolvedLayer:
     spec: LayerSpec
-    tile_dir: Path
+    tile_dir: Optional[Path]
+
+    @property
+    def is_metadata(self) -> bool:
+        return self.spec.source == "metadata"
 
 
 class LayerRegistry:
@@ -89,9 +97,17 @@ class LayerRegistry:
 
     # ── tile loading ────────────────────────────────────────────────
 
-    def load_tile(self, tile_id: str, tile_size: int) -> np.ndarray:
+    def load_tile(
+        self,
+        tile_id: str,
+        tile_size: int,
+        tile_info: Optional[Dict] = None,
+    ) -> np.ndarray:
         channels: List[np.ndarray] = []
         for layer in self._enabled:
+            if layer.is_metadata:
+                channels.append(self._load_metadata_layer(layer, tile_info, tile_size))
+                continue
             path = layer.tile_dir / f"{tile_id}.tif"
             if not path.exists():
                 raise FileNotFoundError(
@@ -102,6 +118,30 @@ class LayerRegistry:
         if not channels:
             return np.zeros((1, tile_size, tile_size), dtype=np.float32)
         return np.concatenate(channels, axis=0)
+
+    @staticmethod
+    def _load_metadata_layer(
+        layer: ResolvedLayer, tile_info: Optional[Dict], tile_size: int,
+    ) -> np.ndarray:
+        spec = layer.spec
+        if spec.bands != 1:
+            raise ValueError(
+                f"Metadata layer '{spec.name}' must have bands=1; got {spec.bands}"
+            )
+        value = float(spec.metadata_default)
+        if tile_info is not None and spec.metadata_key:
+            raw = tile_info.get(spec.metadata_key)
+            if raw is None:
+                value = float(spec.metadata_default)
+            elif spec.metadata_map and str(raw) in spec.metadata_map:
+                value = float(spec.metadata_map[str(raw)])
+            else:
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError):
+                    value = float(spec.metadata_default)
+        out = np.full((1, tile_size, tile_size), value, dtype=np.float32)
+        return out
 
     def _load_and_normalize(
         self, path: Path, layer: ResolvedLayer
@@ -119,11 +159,11 @@ class LayerRegistry:
             mean = stats.get("mean")
             std = stats.get("std")
             result, _, _ = standardize_channel(data, mean=mean, std=std)
-            return result
+            return np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
         if norm == "clip01":
             return np.clip(data, 0.0, 1.0)
         if norm == "none":
-            return data
+            return np.nan_to_num(data, nan=0.0, posinf=0.0, neginf=0.0)
         raise ValueError(
             f"Unknown normalization '{norm}' for layer '{layer.spec.name}'"
         )
@@ -152,6 +192,8 @@ class LayerRegistry:
     ) -> Dict[str, Dict[str, float]]:
         stats: Dict[str, Dict[str, float]] = {}
         for layer in self._enabled:
+            if layer.is_metadata:
+                continue
             if layer.spec.normalization != "standardize":
                 continue
             values = []
@@ -164,9 +206,15 @@ class LayerRegistry:
                 values.append(data.flatten())
             if values:
                 all_values = np.concatenate(values)
+                finite = all_values[np.isfinite(all_values)]
+                if finite.size == 0:
+                    continue
+                std = float(np.std(finite))
+                if std < 1e-12:
+                    std = 1.0
                 stats[layer.spec.name] = {
-                    "mean": float(np.mean(all_values)),
-                    "std": float(np.std(all_values)),
+                    "mean": float(np.mean(finite)),
+                    "std": std,
                 }
         self.normalization_stats = stats
         return stats
@@ -195,7 +243,18 @@ def build_layer_registry(
             normalization=lc.get("normalization", "none"),
             enabled=lc.get("enabled", True),
             display=lc.get("display", {}),
+            source=lc.get("source", "file"),
+            metadata_key=lc.get("metadata_key"),
+            metadata_map=lc.get("metadata_map"),
+            metadata_default=float(lc.get("metadata_default", 0.0)),
         )
+        if spec.source == "metadata":
+            if spec.bands != 1:
+                raise ValueError(
+                    f"Metadata-source layer '{name}' must have bands=1; got {spec.bands}"
+                )
+            resolved.append(ResolvedLayer(spec=spec, tile_dir=None))
+            continue
         dir_path_str = layer_dirs_config.get(name)
         if spec.enabled and not dir_path_str:
             raise ValueError(

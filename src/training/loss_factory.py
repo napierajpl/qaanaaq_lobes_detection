@@ -18,6 +18,7 @@ from src.models.losses import (
     CombinedLoss,
     ACLLoss,
     BCELossWithPosWeight,
+    BCEPlusSoftDiceLoss,
 )
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,14 @@ def _create_acl(config: Dict[str, Any]) -> nn.Module:
     )
 
 
+def _create_bce_dice(config: Dict[str, Any]) -> nn.Module:
+    pos_weight = config.get("bce_pos_weight")
+    if pos_weight is None:
+        raise ValueError("bce_dice requires training.bce_pos_weight (e.g. 5.0).")
+    lam = float(config.get("bce_dice_lambda", 0.5))
+    return BCEPlusSoftDiceLoss(pos_weight=float(pos_weight), dice_lambda=lam)
+
+
 def _create_bce(config: Dict[str, Any]) -> nn.Module:
     from src.models.losses import BCEWithLabelSmoothing
 
@@ -129,6 +138,7 @@ _LOSS_REGISTRY: Dict[str, Any] = {
     "combined": _create_combined,
     "acl": _create_acl,
     "bce": _create_bce,
+    "bce_dice": _create_bce_dice,
 }
 
 
@@ -211,4 +221,9 @@ def _criterion_description(name: str, config: Dict[str, Any]) -> str:
         if float(smooth) > 0:
             return f"BCEWithLabelSmoothing(smoothing={smooth})"
         return "BCELoss"
+    if name == "bce_dice":
+        return (
+            f"BCEPlusSoftDiceLoss(pos_weight={config.get('bce_pos_weight')}, "
+            f"dice_lambda={config.get('bce_dice_lambda', 0.5)})"
+        )
     return name

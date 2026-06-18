@@ -296,6 +296,62 @@ class TileRegistry:
 
         return tiles
 
+    def has_whiteness_info(self) -> bool:
+        if not self.registry["tiles"]:
+            return False
+        sample = next(iter(self.registry["tiles"].values()))
+        return "is_white" in sample.get("filtering", {})
+
+    def add_whiteness_info(
+        self,
+        rgb_dir: Path,
+        white_threshold: float = 0.95,
+        show_progress: bool = True,
+    ) -> None:
+        from src.training.dataloader import is_tile_rgb_all_white, _resolve_tile_path
+
+        try:
+            from tqdm import tqdm
+        except ImportError:
+            tqdm = None
+
+        rgb_dir = Path(rgb_dir)
+        tiles = self.registry["tiles"]
+        tile_ids = list(tiles.keys())
+
+        it = tile_ids
+        if show_progress:
+            logger.info("Scanning %d tiles for whiteness (rgb_dir=%s)", len(tile_ids), rgb_dir)
+            if tqdm is not None:
+                it = tqdm(tile_ids, desc="Scanning tile whiteness", unit="tile")
+
+        n_white = 0
+        n_skipped = 0
+        for tile_id in it:
+            entry = tiles[tile_id]
+            feat_path = _resolve_tile_path(rgb_dir, tile_id)
+            if feat_path is None:
+                entry.setdefault("filtering", {})["is_white"] = True
+                n_skipped += 1
+                continue
+            white = is_tile_rgb_all_white(feat_path, white_threshold)
+            entry.setdefault("filtering", {})["is_white"] = white
+            if white:
+                n_white += 1
+
+        self.registry["metadata"]["whiteness_threshold"] = white_threshold
+        logger.info(
+            "Whiteness scan complete: %d white, %d non-white, %d skipped (no rgb file)",
+            n_white, len(tile_ids) - n_white - n_skipped, n_skipped,
+        )
+
+    def get_non_white_tile_ids(self) -> set:
+        return {
+            tile_id
+            for tile_id, entry in self.registry["tiles"].items()
+            if not entry.get("filtering", {}).get("is_white", True)
+        }
+
     def get_metadata(self) -> Dict:
         """Get registry metadata."""
         return self.registry["metadata"]

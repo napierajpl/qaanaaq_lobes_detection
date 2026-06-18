@@ -13,7 +13,10 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.evaluation.metrics import compute_mae, compute_rmse, compute_iou
+from src.evaluation.metrics import compute_mae, compute_rmse, compute_iou, compute_iou_per_sample
+
+ILLUMINATION_BUCKETS = ("sun", "shadow", "mixed", "ambiguous")
+_ILLUMINATION_UNKNOWN = "unknown"
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +178,38 @@ def _log_prediction_diagnostics(
     )
 
 
+def _bucket_per_sample_ious(
+    sample_ious: List[float],
+    val_tile_list: Optional[List[dict]],
+    cursor: int,
+    per_illum_ious: Dict[str, List[float]],
+) -> int:
+    if val_tile_list is None:
+        return cursor + len(sample_ious)
+    for offset, sample_iou in enumerate(sample_ious):
+        idx = cursor + offset
+        if idx >= len(val_tile_list):
+            break
+        tag = val_tile_list[idx].get("illumination") or _ILLUMINATION_UNKNOWN
+        per_illum_ious.setdefault(str(tag), []).append(sample_iou)
+    return cursor + len(sample_ious)
+
+
+def _add_per_illumination_metrics(
+    metrics: Dict[str, float],
+    per_illum_ious: Dict[str, List[float]],
+) -> None:
+    if not per_illum_ious:
+        return
+    seen_tags = set(per_illum_ious.keys())
+    for tag in tuple(ILLUMINATION_BUCKETS) + tuple(seen_tags - set(ILLUMINATION_BUCKETS)):
+        ious = per_illum_ious.get(tag)
+        if not ious:
+            continue
+        metrics[f"val_iou_{tag}"] = float(np.mean(ious))
+        metrics[f"val_count_{tag}"] = float(len(ious))
+
+
 def validate(
     model: nn.Module,
     val_loader: DataLoader,
@@ -198,6 +233,8 @@ def validate(
     best_tile_result: Optional[Tuple[dict, float]] = None
     best_iou_tile_result: Optional[Tuple[dict, float, float]] = None
     tile_index = 0
+    iou_tile_cursor = 0
+    per_illum_ious: Dict[str, List[float]] = {}
 
     baseline_mae_sum, baseline_tile_count = _compute_baseline_mae(val_tile_list)
 
@@ -216,6 +253,11 @@ def validate(
             mae = compute_mae(outputs, targets)
             rmse = compute_rmse(outputs, targets)
             iou = compute_iou(outputs, targets, threshold=iou_threshold)
+
+            sample_ious = compute_iou_per_sample(outputs, targets, threshold=iou_threshold)
+            iou_tile_cursor = _bucket_per_sample_ious(
+                sample_ious, val_tile_list, iou_tile_cursor, per_illum_ious,
+            )
 
             if return_best_tile and val_tile_list is not None:
                 tile_index, best_tile_result, best_iou_tile_result = _track_best_tiles(
@@ -258,6 +300,7 @@ def validate(
         "val_pred_max": float(np.max(all_preds)),
         "val_pred_mean": float(np.mean(all_preds)),
     }
+    _add_per_illumination_metrics(metrics, per_illum_ious)
 
     if baseline_tile_count > 0:
         avg_baseline_mae = baseline_mae_sum / baseline_tile_count

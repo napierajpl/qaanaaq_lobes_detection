@@ -16,6 +16,7 @@ from src.training.dataloader import (
     load_extended_training_tiles,
     create_data_splits,
     create_dataloaders,
+    get_background_candidates,
 )
 from src.training.layer_registry import LayerRegistry
 from src.training.loss_factory import create_criterion
@@ -30,6 +31,45 @@ from src.training.visualization import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _add_background_tiles(
+    train_tiles: List[dict],
+    all_filtered_tiles: List[dict],
+    resolved: "ResolvedTrainingPaths",
+    background_ratio: float,
+) -> List[dict]:
+    rgb_dir = resolved.layer_registry.get_layer_dir("rgb")
+    if rgb_dir is None:
+        logger.warning("Cannot add background tiles: rgb layer dir not found")
+        return train_tiles
+
+    filtered_ids = {t["tile_id"] for t in all_filtered_tiles}
+    candidates = get_background_candidates(
+        rgb_dir, resolved.targets_dir, filtered_ids,
+        white_threshold=0.95, show_progress=True,
+    )
+    if not candidates:
+        logger.warning("No background candidates found")
+        return train_tiles
+
+    n_lobe = len(train_tiles)
+    n_target = int(round(n_lobe * background_ratio / (1.0 - background_ratio)))
+    n_bg = min(n_target, len(candidates))
+
+    import random as _rng
+    bg_sample = _rng.Random(42).sample(candidates, n_bg)
+    for t in bg_sample:
+        t["role"] = "background"
+    for t in train_tiles:
+        t.setdefault("role", "lobe")
+
+    logger.info(
+        "Background tiles: added %d/%d candidates (%.0f%% of total training set = %d)",
+        n_bg, len(candidates),
+        100.0 * n_bg / (n_lobe + n_bg), n_lobe + n_bg,
+    )
+    return train_tiles + bg_sample
 
 
 @dataclass
@@ -119,6 +159,12 @@ def prepare_tiles_and_splits(
             + (" (background included)" if illumination_include_background else " (no background)")
         )
 
+    background_ratio = float(config["data"].get("background_ratio", 0.0))
+    if background_ratio > 0:
+        train_tiles = _add_background_tiles(
+            train_tiles, all_tiles, resolved, background_ratio,
+        )
+
     return train_tiles, val_tiles, test_tiles, all_tiles
 
 
@@ -130,12 +176,21 @@ def create_training_dataloaders(
 ):
     train_augmentation = config["data"].get("augmentation", False)
     augmentation_config = config["data"].get("augmentation_config", {})
+    sampler_config = config["data"].get("sampler") or None
     num_workers = int(config["data"].get("dataloader_num_workers", 0))
     logger.info(
         "DataLoader num_workers=%d%s",
         num_workers,
         " (parallel load+augment)" if num_workers > 0 else " (main thread; default on Windows)",
     )
+    if sampler_config:
+        from src.training.dataloader import compute_illumination_sample_weights
+        _, bucket_weights = compute_illumination_sample_weights(train_tiles, sampler_config)
+        logger.info(
+            "Train sampler: type=%s  bucket_weights=%s",
+            sampler_config.get("type"),
+            {k: round(v, 3) for k, v in sorted(bucket_weights.items())},
+        )
     if sys.platform == "win32" and num_workers > 0:
         logger.warning(
             "dataloader_num_workers=%d on Windows often makes the first batches very slow (spawn + GeoTIFF I/O). "
@@ -154,6 +209,7 @@ def create_training_dataloaders(
         binary_threshold=resolved.binary_threshold,
         train_augmentation=train_augmentation,
         augmentation_config=augmentation_config,
+        sampler_config=sampler_config,
     )
 
 
@@ -218,10 +274,19 @@ def build_model_and_training_components(
     early_stopping_patience = config["training"].get("early_stopping_patience")
     early_stopping_min_delta = config["training"].get("early_stopping_min_delta", 0.0)
     if early_stopping_patience:
-        logger.info(
-            f"Early stopping enabled (patience={early_stopping_patience}, "
-            f"min_delta={early_stopping_min_delta})"
-        )
+        escore = config["training"].get("early_stopping_score", "val_loss")
+        if escore == "composite":
+            wl = config["training"].get("early_stopping_composite_loss_weight", 1.0)
+            wi = config["training"].get("early_stopping_composite_iou_weight", 1.0)
+            logger.info(
+                "Early stopping enabled (patience=%s, min_delta=%s, score=composite: %s*loss - %s*iou)",
+                early_stopping_patience, early_stopping_min_delta, wl, wi,
+            )
+        else:
+            logger.info(
+                f"Early stopping enabled (patience={early_stopping_patience}, "
+                f"min_delta={early_stopping_min_delta}, score=val_loss)",
+            )
 
     max_grad_norm = config["training"].get("max_grad_norm")
     if max_grad_norm:

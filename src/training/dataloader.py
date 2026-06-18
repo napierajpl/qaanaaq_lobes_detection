@@ -2,12 +2,13 @@
 
 import json
 import random
+from collections import Counter
 from pathlib import Path
-from typing import List, Tuple, Optional, Set
+from typing import Dict, List, Tuple, Optional, Set
 
 import numpy as np
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
 import rasterio
 from torchvision.transforms.functional import (
     adjust_contrast,
@@ -53,35 +54,72 @@ def is_tile_rgb_all_white(
     return float(np.mean(white)) >= white_threshold
 
 
+import logging as _logging
+
+_bg_logger = _logging.getLogger(__name__)
+
+
+def _get_non_white_ids_from_registry(registry_path: Path) -> Optional[Set[str]]:
+    if registry_path is None or not Path(registry_path).exists():
+        return None
+    from src.map_overlays.tile_registry import TileRegistry
+    registry = TileRegistry(Path(registry_path))
+    if not registry.has_whiteness_info():
+        _bg_logger.info("Tile registry exists but has no whiteness info, will scan")
+        return None
+    ids = registry.get_non_white_tile_ids()
+    _bg_logger.info("Loaded %d non-white tile IDs from tile registry", len(ids))
+    return ids
+
+
 def get_background_candidates(
     features_dir: Path,
     targets_dir: Path,
     valid_tile_ids: Set[str],
     white_threshold: float = 0.95,
     show_progress: bool = True,
+    registry_path: Optional[Path] = None,
 ) -> List[dict]:
-    try:
-        from tqdm import tqdm
-    except ImportError:
-        tqdm = None
     features_dir = Path(features_dir)
     targets_dir = Path(targets_dir)
     all_ids = get_all_tile_ids_from_dirs(features_dir, targets_dir)
+
+    non_white_ids = _get_non_white_ids_from_registry(
+        registry_path or features_dir.parent / "tile_registry.json"
+    )
+
+    if non_white_ids is None:
+        _bg_logger.warning(
+            "No whiteness info in tile registry — falling back to full raster scan. "
+            "Run scripts/add_whiteness_to_registry.py to avoid this ~4 min scan."
+        )
+        try:
+            from tqdm import tqdm
+        except ImportError:
+            tqdm = None
+
+        it = sorted(all_ids)
+        if show_progress and all_ids:
+            print(f"  Checking {len(all_ids)} tiles for white content...", flush=True)
+        if show_progress and tqdm is not None:
+            it = tqdm(it, desc="Scanning background candidates", unit="tile", total=len(all_ids))
+
+        non_white_ids = set()
+        for tile_id in it:
+            feat_path = _resolve_tile_path(features_dir, tile_id)
+            if feat_path is None:
+                continue
+            if not is_tile_rgb_all_white(feat_path, white_threshold):
+                non_white_ids.add(tile_id)
+
     excluded_ids = all_ids - valid_tile_ids
-    n_excluded = len(excluded_ids)
+    candidate_ids = excluded_ids & non_white_ids
+
     candidates = []
-    it = sorted(excluded_ids)
-    if show_progress and n_excluded:
-        import sys
-        print(f"  Checking {n_excluded} excluded tiles (open each to test non-white)...", flush=True)
-    if show_progress and tqdm is not None:
-        it = tqdm(it, desc="Scanning background candidates", unit="tile", total=n_excluded)
-    for tile_id in it:
+    for tile_id in sorted(candidate_ids):
         feat_path = _resolve_tile_path(features_dir, tile_id)
         tgt_path = _resolve_tile_path(targets_dir, tile_id)
         if feat_path is None or tgt_path is None:
-            continue
-        if is_tile_rgb_all_white(feat_path, white_threshold):
             continue
         try:
             features_rel = str(feat_path.relative_to(features_dir))
@@ -160,16 +198,55 @@ def get_background_train_ids_from_extended_tiles(tiles: List[dict]) -> Set[str]:
 # ── augmentation ────────────────────────────────────────────────────
 
 
-def _color_params_from_config(augmentation_config: dict) -> dict:
+_COLOR_OVERRIDABLE_KEYS = (
+    "contrast_range",
+    "saturation_range",
+    "brightness_range",
+    "noise_std",
+    "gamma",
+    "gamma_range",
+    "hue",
+    "hue_range",
+    "rgb_dropout_prob",
+)
+
+
+def _resolve_per_illumination_config(
+    augmentation_config: dict, illumination: Optional[str],
+) -> dict:
+    """Merge per-illumination overrides on top of base augmentation config.
+
+    Overrides live under augmentation_config["per_illumination_overrides"][tag]
+    where tag is "sun" / "shadow" / "mixed" / "ambiguous". Missing tag or
+    missing override block returns the base config unchanged.
+    """
+    overrides_block = augmentation_config.get("per_illumination_overrides") or {}
+    if not illumination or not overrides_block:
+        return augmentation_config
+    tile_overrides = overrides_block.get(illumination)
+    if not tile_overrides:
+        return augmentation_config
+    merged = dict(augmentation_config)
+    for key in _COLOR_OVERRIDABLE_KEYS:
+        if key in tile_overrides:
+            merged[key] = tile_overrides[key]
+    return merged
+
+
+def _color_params_from_config(
+    augmentation_config: dict, illumination: Optional[str] = None,
+) -> dict:
+    cfg = _resolve_per_illumination_config(augmentation_config, illumination)
     return {
-        "contrast_range": tuple(augmentation_config.get("contrast_range", (0.72, 1.28))),
-        "saturation_range": tuple(augmentation_config.get("saturation_range", (0.72, 1.28))),
-        "brightness_range": tuple(augmentation_config.get("brightness_range", (-0.12, 0.12))),
-        "noise_std": float(augmentation_config.get("noise_std", 0.03)),
-        "use_gamma": bool(augmentation_config.get("gamma", True)),
-        "gamma_range": tuple(augmentation_config.get("gamma_range", (0.78, 1.22))),
-        "use_hue": bool(augmentation_config.get("hue", True)),
-        "hue_range": tuple(augmentation_config.get("hue_range", (-0.04, 0.04))),
+        "contrast_range": tuple(cfg.get("contrast_range", (0.72, 1.28))),
+        "saturation_range": tuple(cfg.get("saturation_range", (0.72, 1.28))),
+        "brightness_range": tuple(cfg.get("brightness_range", (-0.12, 0.12))),
+        "noise_std": float(cfg.get("noise_std", 0.03)),
+        "use_gamma": bool(cfg.get("gamma", True)),
+        "gamma_range": tuple(cfg.get("gamma_range", (0.78, 1.22))),
+        "use_hue": bool(cfg.get("hue", True)),
+        "hue_range": tuple(cfg.get("hue_range", (-0.04, 0.04))),
+        "rgb_dropout_prob": float(cfg.get("rgb_dropout_prob", 0.0)),
     }
 
 
@@ -178,9 +255,10 @@ def _apply_lobe_augmentation(
     target: torch.Tensor,
     augmentation_config: dict,
     rgb_range: Optional[Tuple[int, int]] = None,
+    illumination: Optional[str] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     features, target = _apply_geometric_augmentation(features, target)
-    color_kw = _color_params_from_config(augmentation_config)
+    color_kw = _color_params_from_config(augmentation_config, illumination)
     features = _apply_color_augmentation(features, rgb_range=rgb_range, **color_kw)
     return features, target
 
@@ -212,8 +290,14 @@ def _apply_color_augmentation(
     gamma_range: Tuple[float, float] = (0.78, 1.22),
     use_hue: bool = True,
     hue_range: Tuple[float, float] = (-0.04, 0.04),
+    rgb_dropout_prob: float = 0.0,
 ) -> torch.Tensor:
-    """Random photometric augmentation on RGB channels only."""
+    """Random photometric augmentation on RGB channels only.
+
+    rgb_dropout_prob: probability of replacing the entire RGB block with
+    neutral gray (0.5). Used in exp_24+ to force the model to fall back on
+    geometry channels for shadow tiles where RGB carries weak boundary cues.
+    """
     if rgb_range is None:
         if features.shape[0] < 3:
             return features
@@ -222,6 +306,9 @@ def _apply_color_augmentation(
     if end - start < 3:
         return features
     features = features.clone()
+    if rgb_dropout_prob > 0.0 and random.random() < rgb_dropout_prob:
+        features[start:end] = 0.5
+        return features
     rgb = features[start:end]
     if use_hue:
         rgb = adjust_hue(rgb, random.uniform(*hue_range))
@@ -240,11 +327,12 @@ def _apply_train_augmentation(
     target: torch.Tensor,
     augmentation_config: dict,
     rgb_range: Optional[Tuple[int, int]] = None,
+    illumination: Optional[str] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     if augmentation_config.get("geometric", True):
         features, target = _apply_geometric_augmentation(features, target)
     if augmentation_config.get("color", True):
-        color_kw = _color_params_from_config(augmentation_config)
+        color_kw = _color_params_from_config(augmentation_config, illumination)
         features = _apply_color_augmentation(features, rgb_range=rgb_range, **color_kw)
     return features, target
 
@@ -338,7 +426,7 @@ class TileDataset(Dataset):
         tile_info = self.tile_list[idx]
         tile_id = tile_info.get("tile_id") or Path(tile_info.get("features_path", "")).stem
 
-        features = self.layer_registry.load_tile(tile_id, self.tile_size)
+        features = self.layer_registry.load_tile(tile_id, self.tile_size, tile_info=tile_info)
 
         targets_path = tile_info.get("targets_path", f"{tile_id}.tif")
         targets_path_str = targets_path.replace("\\", "/")
@@ -361,18 +449,93 @@ class TileDataset(Dataset):
         if self.target_mode == "binary":
             target_tensor = (target_tensor >= self.binary_threshold).float()
 
+        illumination = tile_info.get("illumination")
         if self.train_augmentation:
             features_tensor, target_tensor = _apply_train_augmentation(
                 features_tensor, target_tensor, self.augmentation_config,
                 rgb_range=self._rgb_range,
+                illumination=illumination,
             )
         elif tile_info.get("augment"):
             features_tensor, target_tensor = _apply_lobe_augmentation(
                 features_tensor, target_tensor, self.augmentation_config,
                 rgb_range=self._rgb_range,
+                illumination=illumination,
             )
 
         return features_tensor, target_tensor
+
+
+# ── sampler construction ────────────────────────────────────────────
+
+
+_BG_BUCKET = "background"
+
+
+def _illumination_bucket(tile: dict) -> str:
+    """Bucket key used to balance the training set. Tiles without an
+    illumination tag (e.g. role=background) fall into a single 'background'
+    bucket that is kept fixed instead of being rebalanced.
+    """
+    illum = tile.get("illumination")
+    if illum is None:
+        return _BG_BUCKET
+    return str(illum)
+
+
+def _auto_balanced_illumination_weights(tiles: List[dict]) -> Dict[str, float]:
+    """Compute per-bucket weights so that sun / shadow / mixed / ambiguous
+    lobes are sampled equally, with background tiles left at weight 1.0.
+    Buckets with zero tiles get weight 0.0 (they cannot contribute anyway).
+    """
+    counts = Counter(_illumination_bucket(t) for t in tiles)
+    lobe_counts = {k: v for k, v in counts.items() if k != _BG_BUCKET and v > 0}
+    if not lobe_counts:
+        return {_BG_BUCKET: 1.0}
+    max_lobe = max(lobe_counts.values())
+    weights: Dict[str, float] = {bucket: max_lobe / cnt for bucket, cnt in lobe_counts.items()}
+    if counts.get(_BG_BUCKET, 0) > 0:
+        weights[_BG_BUCKET] = 1.0
+    return weights
+
+
+def compute_illumination_sample_weights(
+    tiles: List[dict],
+    sampler_cfg: dict,
+) -> Tuple[List[float], Dict[str, float]]:
+    """Return (per-sample weights, per-bucket weights actually used).
+
+    sampler_cfg may provide explicit overrides under
+    ``illumination_weights: {sun: x, shadow: y, ...}``. Missing buckets fall
+    back to auto-balanced weights. Background tiles default to 1.0.
+    """
+    auto = _auto_balanced_illumination_weights(tiles)
+    overrides = dict(sampler_cfg.get("illumination_weights") or {})
+    bucket_weights: Dict[str, float] = {**auto, **{k: float(v) for k, v in overrides.items()}}
+    sample_weights = [float(bucket_weights.get(_illumination_bucket(t), 1.0)) for t in tiles]
+    return sample_weights, bucket_weights
+
+
+def build_train_sampler(
+    train_tiles: List[dict],
+    sampler_cfg: Optional[dict],
+) -> Tuple[Optional[WeightedRandomSampler], Optional[Dict[str, float]]]:
+    """Build a training sampler from sampler_cfg. Returns (sampler, bucket_weights).
+    Returns (None, None) if no sampler is configured.
+    """
+    if not sampler_cfg or not sampler_cfg.get("type"):
+        return None, None
+    sampler_type = str(sampler_cfg.get("type")).lower()
+    if sampler_type != "weighted_illumination":
+        raise ValueError(f"Unknown sampler type: {sampler_type!r}")
+    weights, bucket_weights = compute_illumination_sample_weights(train_tiles, sampler_cfg)
+    weights_tensor = torch.as_tensor(weights, dtype=torch.double)
+    sampler = WeightedRandomSampler(
+        weights=weights_tensor,
+        num_samples=len(train_tiles),
+        replacement=bool(sampler_cfg.get("replacement", True)),
+    )
+    return sampler, bucket_weights
 
 
 # ── dataloader factory ──────────────────────────────────────────────
@@ -390,6 +553,7 @@ def create_dataloaders(
     target_mode: str = "proximity",
     binary_threshold: float = 1.0,
     train_augmentation: bool = False,
+    sampler_config: Optional[dict] = None,
 ) -> Tuple[DataLoader, DataLoader]:
     train_dataset = TileDataset(
         train_tiles,
@@ -412,12 +576,18 @@ def create_dataloaders(
     )
 
     pin = torch.cuda.is_available()
+
+    train_sampler, _bucket_weights = build_train_sampler(train_tiles, sampler_config)
+
     train_kw: dict = {
         "batch_size": batch_size,
-        "shuffle": True,
         "num_workers": num_workers,
         "pin_memory": pin,
     }
+    if train_sampler is None:
+        train_kw["shuffle"] = True
+    else:
+        train_kw["sampler"] = train_sampler
     val_kw: dict = {
         "batch_size": batch_size,
         "shuffle": False,

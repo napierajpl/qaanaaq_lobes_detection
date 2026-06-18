@@ -1,0 +1,42 @@
+Lobe training chain (steps 1–5 from backlog discussion)
+============================================================
+
+Prerequisite (once):
+  Copy exp_10 best checkpoint to:
+    data/models/production/best_model_exp10.pt
+  (e.g. copy from MLflow artifacts or your backup of best_model.pt from run exp_10.)
+
+Run training experiments IN ORDER (each line is one run):
+
+  1) exp_12_ablation_1c_composite_aug.yaml
+  2) exp_13_warmstart_exp10_best.yaml
+     After exp_13 finishes:
+       cp data/models/production/best_model.pt data/models/production/best_model_exp13.pt
+  3) exp_14_bce_soft_dice.yaml
+     After exp_14 finishes:
+       cp data/models/production/best_model.pt data/models/production/best_model_exp14.pt
+  4) Threshold sweep (no training) — uses checkpoint + same YAML as exp_14:
+       poetry run python scripts/sweep_binary_threshold.py ^
+         --config configs/experiments/exp_14_bce_soft_dice.yaml ^
+         --checkpoint data/models/production/best_model.pt
+     (On bash, use backslashes as line continuation or one line.)
+  5) exp_16_se_ppm.yaml
+
+Single command (steps 1–3 and 5 only; run step 4 manually after copies):
+
+  poetry run python scripts/run_experiment_sequence.py --experiments ^
+    exp_12_ablation_1c_composite_aug.yaml ^
+    exp_13_warmstart_exp10_best.yaml ^
+    exp_14_bce_soft_dice.yaml
+
+  Then: copy best_model.pt -> best_model_exp13.pt and best_model_exp14.pt as above,
+  run sweep (step 4), then:
+
+  poetry run python scripts/run_experiment_sequence.py --experiments exp_16_se_ppm.yaml
+
+Notes
+-----
+- exp_12–exp_14 set model.use_se / use_ppm to false; exp_16 turns them on (step 5).
+- Init paths in YAML expect best_model_exp09.pt, best_model_exp10.pt, best_model_exp13.pt,
+  best_model_exp14.pt as listed; adjust copies if your filenames differ.
+- train_model.py loads init weights with strict=False when shapes differ (e.g. exp_16 SE+PPM).

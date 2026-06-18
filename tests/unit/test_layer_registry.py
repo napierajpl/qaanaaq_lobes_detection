@@ -15,23 +15,46 @@ from src.training.layer_registry import (
 )
 
 
-def _make_tile(tile_dir: Path, tile_id: str, bands: int = 1, value: float = 1.0):
+def _make_tile(
+    tile_dir: Path,
+    tile_id: str,
+    bands: int = 1,
+    value: float = 1.0,
+    array: np.ndarray | None = None,
+):
     """Write a minimal GeoTIFF tile for testing."""
     path = tile_dir / f"{tile_id}.tif"
     tile_dir.mkdir(parents=True, exist_ok=True)
-    h, w = 8, 8
+    if array is not None:
+        arr = np.asarray(array, dtype=np.float32)
+        if arr.ndim != 2:
+            raise ValueError("array must be 2D HxW")
+        h, w = arr.shape
+        band_arrays = [arr]
+        count = 1
+    else:
+        h, w = 8, 8
+        count = bands
+        band_arrays = [
+            np.full((h, w), value, dtype=np.float32) for _ in range(bands)
+        ]
     transform = from_bounds(0, 0, 1, 1, w, h)
     with rasterio.open(
         path, "w", driver="GTiff", height=h, width=w,
-        count=bands, dtype="float32", crs="EPSG:4326", transform=transform,
+        count=count, dtype="float32", crs="EPSG:4326", transform=transform,
     ) as dst:
-        for b in range(1, bands + 1):
-            dst.write(np.full((h, w), value, dtype=np.float32), b)
+        for b, data in enumerate(band_arrays, start=1):
+            dst.write(data, b)
     return path
 
 
-def _spec(name, bands=1, norm="none", enabled=True, display=None):
-    return LayerSpec(name=name, bands=bands, normalization=norm, enabled=enabled, display=display or {})
+def _spec(name, bands=1, norm="none", enabled=True, display=None,
+          source="file", metadata_key=None, metadata_map=None, metadata_default=0.0):
+    return LayerSpec(
+        name=name, bands=bands, normalization=norm, enabled=enabled, display=display or {},
+        source=source, metadata_key=metadata_key, metadata_map=metadata_map,
+        metadata_default=metadata_default,
+    )
 
 
 def _resolved(spec, tile_dir):
@@ -170,6 +193,100 @@ class TestLayerRegistryNormalizationStats:
         assert "dem" in stats
         np.testing.assert_allclose(stats["dem"]["mean"], 150.0, atol=1e-3)
         assert "rgb" not in stats
+
+    def test_compute_stats_ignores_non_finite(self, tmp_path):
+        feat_dir = tmp_path / "feat"
+        arr = np.array([[1.0, np.nan], [2.0, 3.0]], dtype=np.float32)
+        _make_tile(feat_dir, "tile_0000", bands=1, array=arr)
+        layers = [
+            _resolved(_spec("feat", 1, norm="standardize", enabled=True), feat_dir),
+        ]
+        reg = LayerRegistry(layers)
+        stats = reg.compute_normalization_stats(["tile_0000"])
+        assert "feat" in stats
+        np.testing.assert_allclose(stats["feat"]["mean"], 2.0, atol=1e-3)
+
+
+class TestMetadataLayer:
+    def _illumination_spec(self, **overrides):
+        defaults = dict(
+            name="illumination_flag", bands=1, norm="none",
+            source="metadata", metadata_key="illumination",
+            metadata_map={"sun": 1.0, "shadow": -1.0, "mixed": 0.0, "ambiguous": 0.0},
+            metadata_default=0.0,
+        )
+        defaults.update(overrides)
+        return _spec(**defaults)
+
+    def test_metadata_layer_uses_map(self, tmp_path):
+        rgb_dir = tmp_path / "rgb"
+        _make_tile(rgb_dir, "tile_0000", bands=3, value=128.0)
+        layers = [
+            _resolved(_spec("rgb", 3, norm="rgb", enabled=True), rgb_dir),
+            _resolved(self._illumination_spec(), None),
+        ]
+        reg = LayerRegistry(layers)
+        result = reg.load_tile("tile_0000", 8, tile_info={"illumination": "sun"})
+        assert result.shape == (4, 8, 8)
+        np.testing.assert_allclose(result[3], 1.0)
+        result = reg.load_tile("tile_0000", 8, tile_info={"illumination": "shadow"})
+        np.testing.assert_allclose(result[3], -1.0)
+        result = reg.load_tile("tile_0000", 8, tile_info={"illumination": "mixed"})
+        np.testing.assert_allclose(result[3], 0.0)
+
+    def test_metadata_layer_falls_back_to_default(self, tmp_path):
+        rgb_dir = tmp_path / "rgb"
+        _make_tile(rgb_dir, "tile_0000", bands=3, value=128.0)
+        layers = [
+            _resolved(_spec("rgb", 3, norm="rgb", enabled=True), rgb_dir),
+            _resolved(self._illumination_spec(metadata_default=0.5), None),
+        ]
+        reg = LayerRegistry(layers)
+        result = reg.load_tile("tile_0000", 8, tile_info={})
+        np.testing.assert_allclose(result[3], 0.5)
+        result = reg.load_tile("tile_0000", 8, tile_info=None)
+        np.testing.assert_allclose(result[3], 0.5)
+        result = reg.load_tile("tile_0000", 8, tile_info={"illumination": "unknown_tag"})
+        np.testing.assert_allclose(result[3], 0.5)
+
+    def test_metadata_layer_skipped_in_normalization_stats(self, tmp_path):
+        rgb_dir = tmp_path / "rgb"
+        _make_tile(rgb_dir, "tile_0000", bands=3, value=128.0)
+        layers = [
+            _resolved(_spec("rgb", 3, norm="rgb", enabled=True), rgb_dir),
+            _resolved(self._illumination_spec(norm="standardize"), None),
+        ]
+        reg = LayerRegistry(layers)
+        stats = reg.compute_normalization_stats(["tile_0000"])
+        assert "illumination_flag" not in stats
+
+    def test_build_metadata_layer_skips_dir_check(self, tmp_path):
+        rgb_dir = tmp_path / "rgb"
+        rgb_dir.mkdir()
+        _make_tile(rgb_dir, "tile_0000", bands=3, value=1.0)
+        config = {
+            "layers": {
+                "rgb": {"bands": 3, "normalization": "rgb", "enabled": True},
+                "illumination_flag": {
+                    "bands": 1,
+                    "normalization": "none",
+                    "enabled": True,
+                    "source": "metadata",
+                    "metadata_key": "illumination",
+                    "metadata_map": {"sun": 1.0, "shadow": -1.0},
+                },
+            },
+            "paths": {
+                "test_mode": {
+                    "layer_dirs": {"rgb": str(rgb_dir)},
+                },
+            },
+        }
+        reg = build_layer_registry(config, tmp_path, "test_mode")
+        assert reg.in_channels == 4
+        assert reg.has_layer("illumination_flag")
+        result = reg.load_tile("tile_0000", 8, tile_info={"illumination": "sun"})
+        np.testing.assert_allclose(result[3], 1.0)
 
 
 class TestBuildLayerRegistry:

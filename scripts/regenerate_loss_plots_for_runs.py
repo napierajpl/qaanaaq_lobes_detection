@@ -88,6 +88,8 @@ def main():
         if not (exp_dir / run_id / "metrics" / "train_loss").exists():
             print("Skipping {} (no train_loss metrics)".format(run_id), file=sys.stderr)
             continue
+        intention_path = exp_dir / run_id / "tags" / "run_intention"
+        intention = intention_path.read_text(encoding="utf-8").strip() if intention_path.exists() else None
         cmd = [
             sys.executable,
             str(script),
@@ -96,6 +98,8 @@ def main():
             "--experiment-id", args.experiment_id,
             "--output", str(out_path),
         ]
+        if intention:
+            cmd.extend(["--intention", intention])
         ret = subprocess.run(cmd, cwd=project_root)
         if ret.returncode != 0:
             print("Failed: {}".format(run_id), file=sys.stderr)

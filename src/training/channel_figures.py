@@ -105,12 +105,28 @@ def _build_panels(
     tile_id: str,
     target_np: np.ndarray,
     pred_np: np.ndarray,
+    tile_info: Optional[Dict[str, Any]] = None,
 ) -> list:
     panels = []
+    h, w = target_np.shape
     for layer in layer_registry.enabled_layers:
         name = layer.spec.name
         display = layer.spec.display
         display_type = display.get("type", "")
+
+        if layer.is_metadata:
+            value = float(layer.spec.metadata_default)
+            tag_str = ""
+            if tile_info is not None and layer.spec.metadata_key:
+                raw = tile_info.get(layer.spec.metadata_key)
+                tag_str = "" if raw is None else str(raw)
+                if raw is not None and layer.spec.metadata_map and str(raw) in layer.spec.metadata_map:
+                    value = float(layer.spec.metadata_map[str(raw)])
+            disp = np.full((h, w), value, dtype=np.float32)
+            cmap = display.get("cmap", "gray")
+            label = name.upper() + (f" ({tag_str}={value:+.1f})" if tag_str else f" ({value:+.1f})")
+            panels.append((label, disp, "cmap", cmap))
+            continue
 
         if display_type == "rgb":
             rgb = _load_rgb_for_display(tile_id, layer_registry)
@@ -130,25 +146,26 @@ def _build_panels(
                 panels.append(("Segmentation (no file)", np.zeros((h, w), dtype=np.float32), "gray"))
 
         else:
+            cmap = display.get("cmap", "gray")
             raw = _load_raw_layer_for_display(layer.tile_dir, tile_id)
             if raw is None:
                 h, w = target_np.shape
-                panels.append((name.upper(), np.zeros((h, w), dtype=np.float32), "gray"))
+                panels.append((name.upper(), np.zeros((h, w), dtype=np.float32), "cmap", cmap))
                 continue
             disp = _channel_to_display(raw)
             show_range = display.get("show_range", False)
             if show_range:
                 mn, mx = float(np.nanmin(raw)), float(np.nanmax(raw))
-                panels.append((name.upper(), (disp, f"{mn:.1f}–{mx:.1f}"), "gray_label"))
+                panels.append((name.upper(), (disp, f"{mn:.1f}–{mx:.1f}", cmap), "cmap_label"))
             else:
-                panels.append((name.upper(), disp, "gray"))
+                panels.append((name.upper(), disp, "cmap", cmap))
 
     panels.append(("Target", target_np, "viridis"))
     panels.append(("Prediction", pred_np, "viridis"))
     return panels
 
 
-def _render_panel(ax, title, data, kind, vmin, vmax, mode):
+def _render_panel(ax, title, data, kind, vmin, vmax, mode, cmap_name="gray"):
     if kind == "rgb":
         ax.imshow(data)
         ax.set_title(title)
@@ -159,13 +176,13 @@ def _render_panel(ax, title, data, kind, vmin, vmax, mode):
         white = mcolors.ListedColormap([[1, 1, 1, 1]])
         ax.imshow(overlay, cmap=white, vmin=0, vmax=1, alpha=0.85)
         ax.set_title(title)
-    elif kind == "gray":
-        im = ax.imshow(data, cmap="gray")
+    elif kind == "cmap":
+        im = ax.imshow(data, cmap=cmap_name)
         plt.colorbar(im, ax=ax, shrink=0.6)
         ax.set_title(title)
-    elif kind == "gray_label":
-        im_arr, label = data
-        im = ax.imshow(im_arr, cmap="gray")
+    elif kind == "cmap_label":
+        im_arr, label, cm = data
+        im = ax.imshow(im_arr, cmap=cm)
         cbar = plt.colorbar(im, ax=ax, shrink=0.6)
         cbar.set_label(label)
         ax.set_title(title)
@@ -218,15 +235,17 @@ def create_representative_tiles_channel_figures(
         target_np = target.squeeze().numpy()
         tid = tile_info.get("tile_id", f"tile_{i}")
 
-        panels = _build_panels(layer_registry, tid, target_np, pred_np)
+        panels = _build_panels(layer_registry, tid, target_np, pred_np, tile_info=tile_info)
 
         fig, axes = plt.subplots(n_rows, n_cols, figsize=(4 * n_cols, 4 * n_rows))
         axes_flat = np.atleast_2d(axes).ravel()
-        for slot_idx, (panel_title, data, kind) in enumerate(panels):
+        for slot_idx, panel in enumerate(panels):
             if slot_idx >= len(axes_flat):
                 break
+            panel_title, data, kind = panel[0], panel[1], panel[2]
+            panel_cmap = panel[3] if len(panel) > 3 else "gray"
             ax = axes_flat[slot_idx]
-            _render_panel(ax, panel_title, data, kind, vmin, vmax, mode)
+            _render_panel(ax, panel_title, data, kind, vmin, vmax, mode, cmap_name=panel_cmap)
             ax.axis("off")
         for j in range(len(panels), len(axes_flat)):
             axes_flat[j].axis("off")

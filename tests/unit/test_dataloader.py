@@ -6,10 +6,14 @@ import torch
 from src.training.dataloader import (
     create_data_splits,
     build_extended_train_tiles,
+    build_train_sampler,
+    compute_illumination_sample_weights,
     get_all_tile_ids_from_dirs,
     load_filtered_tiles,
     save_extended_training_tiles,
     _apply_color_augmentation,
+    _color_params_from_config,
+    _resolve_per_illumination_config,
 )
 
 
@@ -54,6 +58,96 @@ class TestColorAugmentationRgbOnly:
         features = torch.rand(5, 8, 8).clone()
         out = _apply_color_augmentation(features, rgb_range=None)
         assert out.shape == features.shape
+
+
+# ── RGB dropout mechanism (exp_24) ──────────────────────────────────
+
+
+class TestRgbDropout:
+    def test_rgb_dropout_prob_one_replaces_with_neutral_gray(self):
+        random.seed(0)
+        torch.manual_seed(0)
+        features = torch.rand(5, 8, 8)
+        tail = features[3:].clone()
+        out = _apply_color_augmentation(features, rgb_dropout_prob=1.0)
+        assert torch.equal(out[0:3], torch.full((3, 8, 8), 0.5))
+        assert torch.allclose(out[3:], tail)
+
+    def test_rgb_dropout_prob_zero_leaves_rgb_perturbed_only(self):
+        random.seed(0)
+        torch.manual_seed(0)
+        features = torch.rand(5, 8, 8)
+        out = _apply_color_augmentation(features, rgb_dropout_prob=0.0)
+        gray = torch.full((3, 8, 8), 0.5)
+        assert not torch.equal(out[0:3], gray)
+
+
+# ── per-illumination override resolution ────────────────────────────
+
+
+class TestPerIlluminationOverrides:
+    def test_no_overrides_returns_base_config(self):
+        base = {"noise_std": 0.05, "rgb_dropout_prob": 0.0}
+        merged = _resolve_per_illumination_config(base, "shadow")
+        assert merged is base
+
+    def test_no_illumination_returns_base_config(self):
+        base = {
+            "noise_std": 0.05,
+            "per_illumination_overrides": {"shadow": {"noise_std": 0.20}},
+        }
+        merged = _resolve_per_illumination_config(base, None)
+        assert merged is base
+
+    def test_unknown_tag_returns_base_config(self):
+        base = {
+            "noise_std": 0.05,
+            "per_illumination_overrides": {"shadow": {"noise_std": 0.20}},
+        }
+        merged = _resolve_per_illumination_config(base, "sun")
+        assert merged["noise_std"] == 0.05
+
+    def test_shadow_overrides_applied(self):
+        base = {
+            "noise_std": 0.06,
+            "rgb_dropout_prob": 0.0,
+            "brightness_range": [-0.25, 0.25],
+            "per_illumination_overrides": {
+                "shadow": {
+                    "noise_std": 0.20,
+                    "rgb_dropout_prob": 0.20,
+                    "brightness_range": [-0.15, 0.15],
+                },
+            },
+        }
+        merged = _resolve_per_illumination_config(base, "shadow")
+        assert merged["noise_std"] == 0.20
+        assert merged["rgb_dropout_prob"] == 0.20
+        assert merged["brightness_range"] == [-0.15, 0.15]
+
+    def test_overrides_do_not_mutate_base(self):
+        base = {
+            "noise_std": 0.06,
+            "per_illumination_overrides": {"shadow": {"noise_std": 0.20}},
+        }
+        _ = _resolve_per_illumination_config(base, "shadow")
+        assert base["noise_std"] == 0.06
+
+    def test_color_params_from_config_picks_shadow_values(self):
+        cfg = {
+            "noise_std": 0.06,
+            "rgb_dropout_prob": 0.0,
+            "per_illumination_overrides": {
+                "shadow": {"noise_std": 0.20, "rgb_dropout_prob": 0.20},
+                "sun": {"noise_std": 0.06},
+            },
+        }
+        shadow = _color_params_from_config(cfg, illumination="shadow")
+        sun = _color_params_from_config(cfg, illumination="sun")
+        assert shadow["noise_std"] == 0.20
+        assert shadow["rgb_dropout_prob"] == 0.20
+        assert sun["noise_std"] == 0.06
+        assert sun["rgb_dropout_prob"] == 0.0
 
 
 # ── create_data_splits ──────────────────────────────────────────────
@@ -187,3 +281,85 @@ class TestSaveLoadRoundTrip:
         save_extended_training_tiles(out_path, tiles, config={"lr": 0.001}, stats={"n": 5})
         loaded = load_filtered_tiles(out_path)
         assert loaded == tiles
+
+
+# ── weighted-illumination sampler ───────────────────────────────────
+
+
+def _make_illum_tiles(counts):
+    out = []
+    for illum, n in counts.items():
+        for i in range(n):
+            base = {"tile_id": f"{illum}_{i}", "features_path": "x", "targets_path": "y"}
+            if illum != "background":
+                base["illumination"] = illum
+            out.append(base)
+    return out
+
+
+class TestComputeIlluminationSampleWeights:
+    def test_auto_balances_lobe_buckets(self):
+        tiles = _make_illum_tiles({"sun": 100, "shadow": 50, "mixed": 10, "background": 80})
+        weights, buckets = compute_illumination_sample_weights(tiles, sampler_cfg={})
+        assert buckets["sun"] == pytest.approx(1.0)
+        assert buckets["shadow"] == pytest.approx(2.0)
+        assert buckets["mixed"] == pytest.approx(10.0)
+        assert buckets["background"] == pytest.approx(1.0)
+        assert len(weights) == len(tiles)
+
+    def test_explicit_overrides_take_precedence(self):
+        tiles = _make_illum_tiles({"sun": 10, "shadow": 10})
+        cfg = {"illumination_weights": {"shadow": 5.0, "sun": 0.5}}
+        _, buckets = compute_illumination_sample_weights(tiles, cfg)
+        assert buckets["sun"] == pytest.approx(0.5)
+        assert buckets["shadow"] == pytest.approx(5.0)
+
+    def test_partial_overrides_fall_back_to_auto(self):
+        tiles = _make_illum_tiles({"sun": 100, "shadow": 50})
+        cfg = {"illumination_weights": {"shadow": 7.0}}
+        _, buckets = compute_illumination_sample_weights(tiles, cfg)
+        assert buckets["sun"] == pytest.approx(1.0)
+        assert buckets["shadow"] == pytest.approx(7.0)
+
+    def test_per_sample_weights_match_bucket_lookup(self):
+        tiles = _make_illum_tiles({"sun": 3, "shadow": 2, "background": 1})
+        weights, buckets = compute_illumination_sample_weights(tiles, sampler_cfg={})
+        for tile, w in zip(tiles, weights):
+            expected_bucket = tile.get("illumination") or "background"
+            assert w == pytest.approx(buckets[expected_bucket])
+
+    def test_zero_count_bucket_does_not_create_entry(self):
+        tiles = _make_illum_tiles({"sun": 5, "shadow": 5})
+        _, buckets = compute_illumination_sample_weights(tiles, sampler_cfg={})
+        assert "mixed" not in buckets
+
+
+class TestBuildTrainSampler:
+    def test_returns_none_when_no_config(self):
+        sampler, buckets = build_train_sampler(_make_illum_tiles({"sun": 5}), None)
+        assert sampler is None
+        assert buckets is None
+
+    def test_returns_none_when_type_missing(self):
+        sampler, buckets = build_train_sampler(_make_illum_tiles({"sun": 5}), {})
+        assert sampler is None
+        assert buckets is None
+
+    def test_unknown_type_raises(self):
+        with pytest.raises(ValueError):
+            build_train_sampler(_make_illum_tiles({"sun": 5}), {"type": "made_up"})
+
+    def test_weighted_illumination_oversamples_rare_bucket(self):
+        torch.manual_seed(123)
+        tiles = _make_illum_tiles({"sun": 100, "shadow": 25})
+        sampler, buckets = build_train_sampler(tiles, {"type": "weighted_illumination"})
+        assert sampler is not None
+        assert buckets["shadow"] == pytest.approx(4.0)
+
+        drawn = list(sampler)
+        assert len(drawn) == len(tiles)
+        shadow_idx = {i for i, t in enumerate(tiles) if t.get("illumination") == "shadow"}
+        shadow_draws = sum(1 for i in drawn if i in shadow_idx)
+        # auto-balanced: expect roughly equal sun/shadow → 50% each, big tolerance
+        # for sample noise on 125 draws.
+        assert 35 <= shadow_draws <= 90

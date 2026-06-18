@@ -18,6 +18,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 import yaml
 
@@ -54,7 +55,7 @@ def _load_experiment_overrides(experiment_path: Path) -> dict:
 
 def _apply_experiment_overrides(base_config: dict, overrides: dict) -> dict:
     merged = _deep_merge(base_config, overrides)
-    for key in ("experiment_name", "mode", "run_intention", "init_weights_from"):
+    for key in ("experiment_name", "mode", "run_intention", "init_weights_from", "resume_from"):
         merged.pop(key, None)
     return merged
 
@@ -63,6 +64,7 @@ def _run_single_experiment(
     experiment_path: Path,
     base_config: dict,
     project_root: Path,
+    resume_override: Optional[Path] = None,
 ) -> dict:
     overrides = _load_experiment_overrides(experiment_path)
     experiment_name = overrides.get("experiment_name", experiment_path.stem)
@@ -70,12 +72,18 @@ def _run_single_experiment(
     run_intention = overrides.get("run_intention")
     init_weights = overrides.get("init_weights_from")
     init_weights_path = (project_root / init_weights) if init_weights else None
+    resume_path_str = overrides.get("resume_from")
+    resume_path = resume_override or ((project_root / resume_path_str) if resume_path_str else None)
+    if resume_path:
+        init_weights_path = None
     config = _apply_experiment_overrides(base_config, overrides)
 
     logger.info("=" * 60)
     logger.info("EXPERIMENT: %s", experiment_name)
     logger.info("Intention: %s", run_intention or "(not set)")
-    if init_weights_path:
+    if resume_path:
+        logger.info("Resume from: %s", resume_path)
+    elif init_weights_path:
         logger.info("Init weights: %s", init_weights_path)
     logger.info("Config file: %s", experiment_path.name)
     logger.info("Mode: %s", mode)
@@ -92,6 +100,7 @@ def _run_single_experiment(
             config_path=project_root / "configs" / "training_config.yaml",
             run_intention=run_intention,
             init_weights_from=init_weights_path,
+            resume_from=resume_path,
         )
         elapsed = time.time() - start_time
         logger.info(
@@ -143,6 +152,10 @@ def main():
         "--all", action="store_true",
         help="Run all exp_*.yaml files in configs/experiments/ in sorted order",
     )
+    parser.add_argument(
+        "--resume", type=Path, default=None,
+        help="Resume from checkpoint (overrides init_weights_from in experiment YAML)",
+    )
     args = parser.parse_args()
 
     if args.all:
@@ -163,7 +176,7 @@ def main():
 
     results = []
     for exp_file in experiment_files:
-        result = _run_single_experiment(exp_file, base_config, project_root)
+        result = _run_single_experiment(exp_file, base_config, project_root, resume_override=args.resume)
         results.append(result)
 
     _print_summary(results)

@@ -1,0 +1,71 @@
+# Chain step 1 — Ablation 1C: composite early stop + stronger aug only, decoder_dropout 0.2.
+# SE/PPM off until exp_16 so step 5 isolates architecture.
+experiment_name: "exp_12_ablation_1c_composite_aug"
+run_intention: "1C: composite score + strong aug; dropout 0.2; init exp_09"
+mode: "production"
+init_weights_from: "data/models/production/best_model_exp09.pt"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: true
+  slope_stripes:
+    enabled: true
+  surface_roughness_5:
+    enabled: true
+  surface_roughness_11:
+    enabled: true
+  surface_roughness_21:
+    enabled: true
+
+model:
+  use_se: false
+  use_ppm: false
+  encoder:
+    freeze_encoder: true
+    unfreeze_after_epoch: 10
+  decoder_dropout: 0.2
+
+training:
+  loss_function: "bce"
+  bce_pos_weight: 5.0
+  learning_rate: 0.000015
+  batch_size: 16
+  num_epochs: 200
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.01
+  max_overfit_gap_ratio: 0.6
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 0.8
+  dataloader_num_workers: 0
+  illumination_filter: "sun"
+  augmentation: true
+  augmentation_config:
+    geometric: true
+    color: true
+    gamma: true
+    hue: true
+    contrast_range: [0.65, 1.35]
+    saturation_range: [0.65, 1.35]
+    brightness_range: [-0.18, 0.18]
+    gamma_range: [0.72, 1.28]
+    hue_range: [-0.06, 0.06]
+    noise_std: 0.045
+  background_ratio: 0.3

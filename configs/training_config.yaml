@@ -37,6 +37,7 @@ training:
   num_epochs: 150 # Increased from 50 - U-Net typically needs 100+ epochs
   learning_rate: 0.0005
   optimizer: "Adam"
+  # bce_dice: BCEPlusSoftDiceLoss — set bce_pos_weight and optional bce_dice_lambda (0–1, default 0.5).
   # Loss function options:
   #   - "smooth_l1": Basic Smooth L1 (Huber) loss for regression
   #   - "weighted_smooth_l1": Weighted Smooth L1 (handles class imbalance)
@@ -76,10 +77,14 @@ training:
   lr_scheduler: "ReduceLROnPlateau"
   lr_scheduler_patience: 4
   lr_scheduler_factor: 0.7
-  lr_scheduler_min_lr: 0.000005
+  lr_scheduler_min_lr: 0.0000001
   # Early stopping
   early_stopping_patience: 25
   early_stopping_min_delta: 0
+  # Score for patience & best checkpoint: val_loss | composite (w_loss*loss - w_iou*iou, lower is better)
+  early_stopping_score: "val_loss"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
   # Gradient clipping (for stability)
   max_grad_norm: 1.0
 
@@ -120,6 +125,106 @@ layers:
     enabled: true
     display:
       cmap: gray
+  surface_roughness_5:
+    bands: 1
+    normalization: clip01
+    enabled: false
+    display:
+      cmap: hot
+      show_range: true
+  surface_roughness_11:
+    bands: 1
+    normalization: clip01
+    enabled: false
+    display:
+      cmap: hot
+      show_range: true
+  surface_roughness_21:
+    bands: 1
+    normalization: clip01
+    enabled: false
+    display:
+      cmap: hot
+      show_range: true
+  slope_magnitude_dem:
+    bands: 1
+    normalization: standardize
+    enabled: false
+    display:
+      cmap: gray
+      show_range: true
+  slope_aspect_sin:
+    bands: 1
+    normalization: none
+    enabled: false
+    display:
+      cmap: gray
+      show_range: true
+  slope_aspect_cos:
+    bands: 1
+    normalization: none
+    enabled: false
+    display:
+      cmap: gray
+      show_range: true
+  # Synthetic per-tile illumination flag (no on-disk raster). The dataloader
+  # broadcasts a constant value to a (1, H, W) channel based on tile metadata.
+  # exp_22 uses this single-channel scalar form (sun +1, shadow -1, mixed 0).
+  illumination_flag:
+    bands: 1
+    normalization: none
+    enabled: false
+    source: metadata
+    metadata_key: illumination
+    metadata_map:
+      sun: 1.0
+      shadow: -1.0
+      mixed: 0.0
+      ambiguous: 0.0
+    metadata_default: 0.0
+    display:
+      cmap: gray
+      show_range: true
+  # One-hot illumination encoding (exp_23+): 3 separate binary channels
+  # instead of a single ±1 scalar. Hypothesis: lets the network learn
+  # independent decision boundaries per regime instead of squeezing all
+  # illumination info onto one axis.
+  illumination_is_sun:
+    bands: 1
+    normalization: none
+    enabled: false
+    source: metadata
+    metadata_key: illumination
+    metadata_map:
+      sun: 1.0
+    metadata_default: 0.0
+    display:
+      cmap: gray
+      show_range: true
+  illumination_is_shadow:
+    bands: 1
+    normalization: none
+    enabled: false
+    source: metadata
+    metadata_key: illumination
+    metadata_map:
+      shadow: 1.0
+    metadata_default: 0.0
+    display:
+      cmap: gray
+      show_range: true
+  illumination_is_mixed:
+    bands: 1
+    normalization: none
+    enabled: false
+    source: metadata
+    metadata_key: illumination
+    metadata_map:
+      mixed: 1.0
+    metadata_default: 0.0
+    display:
+      cmap: gray
+      show_range: true
 
 data:
   # Tile size in pixels (256 or 512). Use 512 to match literature; 256 for faster training.
@@ -185,6 +290,12 @@ paths:
       slope: "data/processed/tiles/dev/train/slope"
       segmentation: "data/processed/tiles/dev/train/segmentation"
       slope_stripes: "data/processed/tiles/dev/train/slope_stripes"
+      surface_roughness_5: "data/processed/tiles/dev/train/surface_roughness_5"
+      surface_roughness_11: "data/processed/tiles/dev/train/surface_roughness_11"
+      surface_roughness_21: "data/processed/tiles/dev/train/surface_roughness_21"
+      slope_magnitude_dem: "data/processed/tiles/dev/train/slope_magnitude_dem"
+      slope_aspect_sin: "data/processed/tiles/dev/train/slope_aspect_sin"
+      slope_aspect_cos: "data/processed/tiles/dev/train/slope_aspect_cos"
 
   dev_512:
     filtered_tiles: "data/processed/tiles/dev/train_512/filtered_tiles.json"
@@ -196,6 +307,12 @@ paths:
       slope: "data/processed/tiles/dev/train_512/slope"
       segmentation: "data/processed/tiles/dev/train_512/segmentation"
       slope_stripes: "data/processed/tiles/dev/train_512/slope_stripes"
+      surface_roughness_5: "data/processed/tiles/dev/train_512/surface_roughness_5"
+      surface_roughness_11: "data/processed/tiles/dev/train_512/surface_roughness_11"
+      surface_roughness_21: "data/processed/tiles/dev/train_512/surface_roughness_21"
+      slope_magnitude_dem: "data/processed/tiles/dev/train_512/slope_magnitude_dem"
+      slope_aspect_sin: "data/processed/tiles/dev/train_512/slope_aspect_sin"
+      slope_aspect_cos: "data/processed/tiles/dev/train_512/slope_aspect_cos"
 
   production:
     filtered_tiles: "data/processed/tiles/train/filtered_tiles.json"
@@ -207,6 +324,12 @@ paths:
       slope: "data/processed/tiles/train/slope"
       segmentation: "data/processed/tiles/train/segmentation"
       slope_stripes: "data/processed/tiles/train/slope_stripes"
+      surface_roughness_5: "data/processed/tiles/train/surface_roughness_5"
+      surface_roughness_11: "data/processed/tiles/train/surface_roughness_11"
+      surface_roughness_21: "data/processed/tiles/train/surface_roughness_21"
+      slope_magnitude_dem: "data/processed/tiles/train/slope_magnitude_dem"
+      slope_aspect_sin: "data/processed/tiles/train/slope_aspect_sin"
+      slope_aspect_cos: "data/processed/tiles/train/slope_aspect_cos"
 
   production_512:
     filtered_tiles: "data/processed/tiles/train_512/filtered_tiles.json"
@@ -218,6 +341,12 @@ paths:
       slope: "data/processed/tiles/train_512/slope"
       segmentation: "data/processed/tiles/train_512/segmentation"
       slope_stripes: "data/processed/tiles/train_512/slope_stripes_channel"
+      surface_roughness_5: "data/processed/tiles/train_512/surface_roughness_5"
+      surface_roughness_11: "data/processed/tiles/train_512/surface_roughness_11"
+      surface_roughness_21: "data/processed/tiles/train_512/surface_roughness_21"
+      slope_magnitude_dem: "data/processed/tiles/train_512/slope_magnitude_dem"
+      slope_aspect_sin: "data/processed/tiles/train_512/slope_aspect_sin"
+      slope_aspect_cos: "data/processed/tiles/train_512/slope_aspect_cos"
 
   synthetic_parenthesis_512:
     filtered_tiles: "data/processed/tiles/synthetic_parenthesis_512/filtered_tiles.json"

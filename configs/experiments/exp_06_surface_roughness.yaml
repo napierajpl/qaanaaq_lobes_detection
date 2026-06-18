@@ -1,0 +1,50 @@
+# Experiment 6: Add surface_roughness channel (6 input channels)
+# Hypothesis: local std-dev texture layer helps distinguish coarse (stony fronts) from fine areas.
+experiment_name: "exp_06_surface_roughness"
+run_intention: "vs exp05: add surface_roughness channel (5ch→6ch), init from exp05 best"
+mode: "production"
+
+init_weights_from: "data/models/production/best_model.pt"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: true
+  slope_stripes:
+    enabled: true
+  surface_roughness_11:
+    enabled: true
+
+model:
+  encoder:
+    freeze_encoder: true
+    unfreeze_after_epoch: 10
+
+training:
+  loss_function: "bce"
+  bce_pos_weight: 5.0
+  learning_rate: 0.000015
+  batch_size: 16
+  num_epochs: 200
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.002
+  max_overfit_gap_ratio: 0.6
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 0.8
+  dataloader_num_workers: 0
+  illumination_filter: "sun"
+  augmentation: true

@@ -139,6 +139,31 @@ def compute_slope_stripes_channel(
     return np.clip(out, 0.0, 1.0).astype(np.float32)
 
 
+def compute_surface_roughness_channel(
+    rgb: np.ndarray,
+    window_size: int = 11,
+) -> np.ndarray:
+    """Local standard deviation of grayscale intensity — proxy for grain size / surface coarseness.
+
+    High values indicate rough/coarse surface (big stones visible as individual pixels),
+    low values indicate smooth/fine-grained material.
+
+    Returns **raw** local_std (not normalized per block). Global normalization
+    is handled by ``create_derived_layer_raster`` so values are consistent
+    across the entire dataset.
+
+    Requires scipy. Returns (H, W) float32, values >= 0.
+    """
+    from scipy.ndimage import uniform_filter
+
+    gray = _rgb_to_grayscale(rgb)
+    local_mean = uniform_filter(gray, size=window_size, mode="nearest")
+    local_sq_mean = uniform_filter(gray ** 2, size=window_size, mode="nearest")
+    local_var = np.maximum(local_sq_mean - local_mean ** 2, 0.0)
+    local_std = np.sqrt(local_var)
+    return local_std.astype(np.float32)
+
+
 def compute_gabor_slope_stripes_channel(
     rgb: np.ndarray,
     dem: np.ndarray,

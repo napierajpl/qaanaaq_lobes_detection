@@ -2,6 +2,8 @@
 Evaluation metrics for model performance.
 """
 
+from typing import List
+
 import torch
 
 
@@ -56,3 +58,24 @@ def compute_iou(pred: torch.Tensor, target: torch.Tensor, threshold: float = 5.0
         return 1.0 if intersection == 0 else 0.0
 
     return (intersection / union).item()
+
+
+def compute_iou_per_sample(
+    pred: torch.Tensor, target: torch.Tensor, threshold: float = 5.0,
+) -> List[float]:
+    """Per-sample IoU. Same convention as compute_iou: empty union -> 1.0 if both empty else 0.0."""
+    if pred.dim() < 2:
+        return [compute_iou(pred, target, threshold=threshold)]
+    pred_binary = (pred >= threshold).float()
+    target_binary = (target >= threshold).float()
+    spatial_dims = tuple(range(1, pred_binary.dim()))
+    intersection = (pred_binary * target_binary).sum(dim=spatial_dims)
+    union = pred_binary.sum(dim=spatial_dims) + target_binary.sum(dim=spatial_dims) - intersection
+    out: List[float] = []
+    for i in range(pred_binary.shape[0]):
+        u = union[i].item()
+        if u == 0:
+            out.append(1.0 if intersection[i].item() == 0 else 0.0)
+        else:
+            out.append((intersection[i] / union[i]).item())
+    return out

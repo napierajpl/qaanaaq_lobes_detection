@@ -90,6 +90,7 @@ def plot_loss_from_manifest_metrics(
     train_loss = metrics_history.get("train_loss") or []
     val_loss = metrics_history.get("val_loss") or []
     lr = metrics_history.get("learning_rate")
+    iou = metrics_history.get("val_iou")
     if not epochs or not train_loss or not val_loss:
         return None
     fig = plot_loss_simple(
@@ -97,6 +98,7 @@ def plot_loss_from_manifest_metrics(
         [float(x) for x in train_loss],
         [float(x) for x in val_loss],
         learning_rate=[float(x) for x in lr] if lr else None,
+        val_iou=[float(x) for x in iou] if iou else None,
         output_path=output_path,
     )
     return fig

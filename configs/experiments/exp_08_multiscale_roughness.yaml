@@ -1,0 +1,54 @@
+# Experiment 8: Multi-scale surface roughness (8 input channels, from scratch)
+# Hypothesis: three roughness scales (5, 11, 21) capture fine/medium/coarse texture;
+# the InputAdapter's 1x1 conv learns which scales matter for lobe detection.
+experiment_name: "exp_08_multiscale_roughness"
+run_intention: "8ch from scratch: RGB + seg + slope_stripes + roughness 5/11/21"
+mode: "production"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: true
+  slope_stripes:
+    enabled: true
+  surface_roughness_5:
+    enabled: true
+  surface_roughness_11:
+    enabled: true
+  surface_roughness_21:
+    enabled: true
+
+model:
+  encoder:
+    freeze_encoder: true
+    unfreeze_after_epoch: 10
+
+training:
+  loss_function: "bce"
+  bce_pos_weight: 5.0
+  learning_rate: 0.000015
+  batch_size: 16
+  num_epochs: 200
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.002
+  max_overfit_gap_ratio: 0.6
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 0.8
+  dataloader_num_workers: 0
+  illumination_filter: "sun"
+  augmentation: true
+  background_ratio: 0.3

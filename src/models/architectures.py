@@ -21,6 +21,18 @@ def _bound_proximity(
     return x.clamp(0.0, max_val)
 
 
+class UpsampleConv(nn.Module):
+    """Bilinear upsample + 3x3 conv — artifact-free alternative to ConvTranspose2d."""
+
+    def __init__(self, in_channels: int, out_channels: int):
+        super().__init__()
+        self.up = nn.Upsample(scale_factor=2, mode='bilinear', align_corners=True)
+        self.conv = nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.conv(self.up(x))
+
+
 class DoubleConv(nn.Module):
     """Double convolution block: Conv -> BN -> ReLU -> Conv -> BN -> ReLU -> Dropout."""
 
@@ -96,16 +108,16 @@ class UNet(nn.Module):
         self.bottleneck = DoubleConv(base_channels * 8, base_channels * 16)
 
         # Decoder (expanding path) - add dropout for regularization
-        self.up4 = nn.ConvTranspose2d(base_channels * 16, base_channels * 8, kernel_size=2, stride=2)
+        self.up4 = UpsampleConv(base_channels * 16, base_channels * 8)
         self.dec4 = DoubleConv(base_channels * 16, base_channels * 8, dropout=dropout)
 
-        self.up3 = nn.ConvTranspose2d(base_channels * 8, base_channels * 4, kernel_size=2, stride=2)
+        self.up3 = UpsampleConv(base_channels * 8, base_channels * 4)
         self.dec3 = DoubleConv(base_channels * 8, base_channels * 4, dropout=dropout)
 
-        self.up2 = nn.ConvTranspose2d(base_channels * 4, base_channels * 2, kernel_size=2, stride=2)
+        self.up2 = UpsampleConv(base_channels * 4, base_channels * 2)
         self.dec2 = DoubleConv(base_channels * 4, base_channels * 2, dropout=dropout)
 
-        self.up1 = nn.ConvTranspose2d(base_channels * 2, base_channels, kernel_size=2, stride=2)
+        self.up1 = UpsampleConv(base_channels * 2, base_channels)
         self.dec1 = DoubleConv(base_channels * 2, base_channels, dropout=dropout)
 
         # Output head
