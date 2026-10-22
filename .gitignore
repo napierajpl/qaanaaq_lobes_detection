@@ -57,3 +57,6 @@ logs/
 
 # Optuna (legacy output folder; results now go under data/)
 optuna_results/
+
+# Graphify (commit graphify-out/; keep local cost tracking out of git)
+graphify-out/cost.json

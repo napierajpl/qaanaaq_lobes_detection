@@ -1,7 +1,8 @@
 """Helpers for reading MLflow run metrics/params and building loss-plot inputs."""
 
+import ast
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 
 def read_metric_by_step(metric_path: Path) -> list[tuple[int, float]]:
@@ -56,6 +57,48 @@ def build_config_summary(params_dir: Path) -> str:
     return " | ".join(parts)
 
 
+_RGB_BAND_NAMES = ("red", "green", "blue")
+
+
+def parse_band_indices(raw: Optional[str]) -> Optional[tuple[int, ...]]:
+    if raw is None or raw.strip() in ("", "None"):
+        return None
+    value = ast.literal_eval(raw)
+    if not isinstance(value, (list, tuple)):
+        return None
+    return tuple(int(item) for item in value)
+
+
+def rgb_channel_label(
+    band_indices: Optional[Sequence[int]],
+    bands: Optional[int] = None,
+) -> str:
+    if not band_indices:
+        if bands in (None, 3):
+            return "rgb"
+        if bands == 1:
+            return "rgb (1 band)"
+        return f"rgb ({bands} bands)"
+    names = [
+        _RGB_BAND_NAMES[index] if 0 <= index < len(_RGB_BAND_NAMES) else f"band {index}"
+        for index in band_indices
+    ]
+    if names == ["red", "green", "blue"]:
+        return "rgb"
+    return ", ".join(names)
+
+
+def _enabled_channel_label(params_dir: Path, name: str) -> str:
+    if name != "rgb":
+        return name
+    raw_bands = read_param(params_dir, "layers.rgb.bands")
+    bands = int(raw_bands) if raw_bands and raw_bands.isdigit() else None
+    return rgb_channel_label(
+        parse_band_indices(read_param(params_dir, "layers.rgb.band_indices")),
+        bands,
+    )
+
+
 def build_config_extra_lines(params_dir: Path) -> list[str]:
     import re
     enabled_files = sorted(params_dir.glob("layers.*.enabled"))
@@ -65,7 +108,7 @@ def build_config_extra_lines(params_dir: Path) -> list[str]:
         if val in ("true", "1"):
             m = re.match(r"layers\.(.+)\.enabled", f.name)
             if m:
-                channels.append(m.group(1))
+                channels.append(_enabled_channel_label(params_dir, m.group(1)))
     lines = ["channels:"]
     lines.extend(f"  + {ch}" for ch in channels)
 

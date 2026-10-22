@@ -16,8 +16,10 @@ logger = logging.getLogger(__name__)
 
 from src.training.layer_registry import LayerRegistry
 from src.training.trainer import train_one_epoch, validate, save_training_checkpoint, ValidationResult
+from src.training.checkpoint_backup import backup_named_best_checkpoint
+from src.training.stop_request import consume_stop_request
 from src.training.visualization import (
-    plot_loss_simple,
+    plot_loss,
     show_best_predicted_tile,
     show_highest_iou_tile,
     create_prediction_tile_figures,
@@ -44,6 +46,7 @@ class TrainingLoopResult:
     best_iou_so_far: float
     best_iou_tile_loss_so_far: Optional[float]
     last_epoch: int
+    stop_reason: Optional[str] = None
 
 
 @dataclass
@@ -73,6 +76,7 @@ class TrainingLoopConfig:
     early_stopping_score: str = "val_loss"
     early_stopping_composite_loss_weight: float = 1.0
     early_stopping_composite_iou_weight: float = 1.0
+    loss_plot_options: Optional[dict] = None
 
 
 @dataclass
@@ -96,6 +100,7 @@ class _EpochTracker:
     last_drawn_best_iou_tile_id: Optional[str] = None
     last_drawn_best_iou: Optional[float] = None
     last_representative_tiles_time: Optional[float] = None
+    stop_reason: Optional[str] = None
     metrics_history: Dict[str, List] = field(default_factory=lambda: {
         "epochs": [], "train_loss": [], "val_loss": [],
         "val_mae": [], "val_iou": [], "learning_rate": [],
@@ -218,6 +223,7 @@ def _update_early_stopping(
         tracker.early_stopping_counter += 1
     tracker.metrics_history["early_stop_counter"].append(tracker.early_stopping_counter)
     if tracker.early_stopping_counter >= patience:
+        tracker.stop_reason = f"patience {patience} on {score_label} at epoch {epoch}"
         logger.info(
             "EARLY STOP: No improvement for %s epochs. epoch=%s %s=%.6f best_%s=%.6f",
             patience, epoch, score_label, score, score_label, tracker.best_early_stop_score,
@@ -226,24 +232,21 @@ def _update_early_stopping(
     return False
 
 
-def _check_overfit_gap(
+def overfit_gap_stop_reason(
     train_loss: float, val_loss: float,
     max_gap_ratio: Optional[float], epoch: int,
     min_epoch: int = 5,
-) -> bool:
+) -> Optional[str]:
     if max_gap_ratio is None or max_gap_ratio <= 0:
-        return False
+        return None
     if epoch < min_epoch or train_loss <= 0:
-        return False
+        return None
     gap_ratio = (val_loss - train_loss) / train_loss
-    if gap_ratio > max_gap_ratio:
-        logger.info(
-            "OVERFIT STOP: train-val gap %.0f%% exceeds %.0f%% threshold. "
-            "epoch=%s train_loss=%.6f val_loss=%.6f",
-            gap_ratio * 100, max_gap_ratio * 100, epoch, train_loss, val_loss,
-        )
-        return True
-    return False
+    if gap_ratio <= max_gap_ratio:
+        return None
+    return (
+        f"overfit gap {gap_ratio * 100:.0f}% > {max_gap_ratio * 100:.0f}% at epoch {epoch}"
+    )
 
 
 def _track_best_tiles(tracker: _EpochTracker, val_result: ValidationResult) -> None:
@@ -292,6 +295,11 @@ def _save_best_model_and_viz(
             cfg.best_model_path, model, optimizer, epoch, val_metrics,
             lr_scheduler=lr_scheduler, training_loop_state=loop_state,
         )
+        if cfg.models_dir is not None and cfg.run_name:
+            try:
+                backup_named_best_checkpoint(cfg.best_model_path, cfg.models_dir, cfg.run_name)
+            except OSError:
+                logger.warning("Failed named checkpoint backup", exc_info=True)
         logger.info(
             "New best model saved! val_loss: %.4f | val_mae: %.4f | val_iou: %.4f",
             tracker.best_val_loss, tracker.best_val_mae, tracker.best_val_iou,
@@ -486,6 +494,7 @@ def run_training_loop(
     config_snapshot: Optional[dict] = None,
     representative_tiles: Optional[List[dict]] = None,
     viz_interval_seconds: float = 3600.0,
+    loss_plot_options: Optional[dict] = None,
 ) -> TrainingLoopResult:
     import mlflow
     import matplotlib.pyplot as plt
@@ -515,6 +524,7 @@ def run_training_loop(
         early_stopping_composite_iou_weight=float(
             tr_cfg.get("early_stopping_composite_iou_weight", 1.0),
         ),
+        loss_plot_options=loss_plot_options,
     )
     num_epochs = config["training"]["num_epochs"]
     unfreeze_after_epoch = config["model"].get("encoder", {}).get("unfreeze_after_epoch", 0)
@@ -579,10 +589,20 @@ def run_training_loop(
             tracker, selection_score, cfg.early_stopping_patience, cfg.early_stopping_min_delta, epoch, score_label,
         )
         if not should_stop:
-            should_stop = _check_overfit_gap(
+            overfit_reason = overfit_gap_stop_reason(
                 train_metrics["train_loss"], val_metrics["val_loss"],
                 max_overfit_gap_ratio, epoch,
             )
+            if overfit_reason is not None:
+                tracker.stop_reason = overfit_reason
+                logger.info(
+                    "OVERFIT STOP: %s. train_loss=%.6f val_loss=%.6f",
+                    overfit_reason, train_metrics["train_loss"], val_metrics["val_loss"],
+                )
+                should_stop = True
+        if not should_stop and consume_stop_request(cfg.models_dir):
+            tracker.stop_reason = "stop file"
+            should_stop = True
 
         log_metrics({**train_metrics, **val_metrics}, step=epoch)
 
@@ -613,6 +633,7 @@ def run_training_loop(
         best_iou_so_far=tracker.best_iou_so_far,
         best_iou_tile_loss_so_far=tracker.best_iou_tile_loss_so_far,
         last_epoch=epoch,
+        stop_reason=tracker.stop_reason or f"completed {num_epochs} epochs",
     )
 
 
@@ -654,12 +675,28 @@ def _record_metrics(tracker: _EpochTracker, epoch: int, train_metrics: dict, val
 
 
 def _log_loss_plot(tracker: _EpochTracker, cfg: TrainingLoopConfig, mlflow, plt) -> None:
-    loss_fig = plot_loss_simple(
+    opts = cfg.loss_plot_options or {}
+    val_loss = tracker.metrics_history["val_loss"]
+    loss_fig = plot_loss(
         tracker.metrics_history["epochs"],
         tracker.metrics_history["train_loss"],
-        tracker.metrics_history["val_loss"],
+        val_loss,
+        min_val_loss=min(val_loss) if val_loss else None,
+        early_stop_counter=tracker.metrics_history.get("early_stop_counter"),
+        early_stopping_patience=opts.get("early_stopping_patience"),
+        early_stopping_min_delta=opts.get("early_stopping_min_delta"),
+        config_summary=opts.get("config_summary"),
+        config_extra_lines=opts.get("config_extra_lines"),
+        num_train_tiles=opts.get("num_train_tiles"),
+        num_val_tiles=opts.get("num_val_tiles"),
+        freeze_encoder=opts.get("freeze_encoder"),
+        unfreeze_after_epoch=opts.get("unfreeze_after_epoch"),
+        training_start_datetime=opts.get("training_start_datetime"),
+        training_duration_seconds=opts.get("training_duration_seconds"),
+        run_intention=opts.get("run_intention"),
         learning_rate=tracker.metrics_history["learning_rate"],
         val_iou=tracker.metrics_history.get("val_iou"),
+        stop_reason=tracker.stop_reason,
     )
     mlflow.log_figure(loss_fig, "plots/loss.png")
     if cfg.loss_plot_path is not None:

@@ -17,6 +17,7 @@ from src.models.losses import (
     FocalLoss,
     CombinedLoss,
     ACLLoss,
+    BinaryACLLoss,
     BCELossWithPosWeight,
     BCEPlusSoftDiceLoss,
 )
@@ -98,6 +99,14 @@ def _create_acl(config: Dict[str, Any]) -> nn.Module:
     )
 
 
+def _create_acl_v2(config: Dict[str, Any]) -> nn.Module:
+    return BinaryACLLoss(
+        acl_lambda=float(config.get("acl_lambda", 0.5)),
+        focal_alpha=float(config.get("focal_alpha", 0.75)),
+        focal_gamma=float(config.get("focal_gamma", 2.0)),
+    )
+
+
 def _create_bce_dice(config: Dict[str, Any]) -> nn.Module:
     pos_weight = config.get("bce_pos_weight")
     if pos_weight is None:
@@ -137,6 +146,7 @@ _LOSS_REGISTRY: Dict[str, Any] = {
     "focal": _create_focal,
     "combined": _create_combined,
     "acl": _create_acl,
+    "acl_v2": _create_acl_v2,
     "bce": _create_bce,
     "bce_dice": _create_bce_dice,
 }
@@ -213,6 +223,12 @@ def _criterion_description(name: str, config: Dict[str, Any]) -> str:
         return (
             f"ACLLoss(acl_lambda={config.get('acl_lambda', 0.5)}, threshold={threshold}, "
             f"focal_alpha={config.get('focal_alpha', 0.75)}, focal_gamma={config.get('focal_gamma', 2.0)})"
+        )
+    if name == "acl_v2":
+        return (
+            f"BinaryACLLoss(acl_lambda={config.get('acl_lambda', 0.5)}, "
+            f"focal_alpha={config.get('focal_alpha', 0.75)}, "
+            f"focal_gamma={config.get('focal_gamma', 2.0)})"
         )
     if name == "bce":
         if config.get("bce_pos_weight") is not None:

@@ -48,12 +48,27 @@ def _make_tile(
     return path
 
 
+def _make_multiband_tile(tile_dir: Path, tile_id: str, band_values: list[float]) -> Path:
+    path = tile_dir / f"{tile_id}.tif"
+    tile_dir.mkdir(parents=True, exist_ok=True)
+    h, w = 8, 8
+    transform = from_bounds(0, 0, 1, 1, w, h)
+    with rasterio.open(
+        path, "w", driver="GTiff", height=h, width=w,
+        count=len(band_values), dtype="float32", crs="EPSG:4326", transform=transform,
+    ) as dst:
+        for b, value in enumerate(band_values, start=1):
+            dst.write(np.full((h, w), value, dtype=np.float32), b)
+    return path
+
+
 def _spec(name, bands=1, norm="none", enabled=True, display=None,
-          source="file", metadata_key=None, metadata_map=None, metadata_default=0.0):
+          source="file", metadata_key=None, metadata_map=None, metadata_default=0.0,
+          band_indices=None):
     return LayerSpec(
         name=name, bands=bands, normalization=norm, enabled=enabled, display=display or {},
         source=source, metadata_key=metadata_key, metadata_map=metadata_map,
-        metadata_default=metadata_default,
+        metadata_default=metadata_default, band_indices=band_indices,
     )
 
 
@@ -135,6 +150,20 @@ class TestLayerRegistryLoading:
         assert result.shape == (4, 8, 8)
         np.testing.assert_allclose(result[0, 0, 0], 128.0 / 255.0, atol=1e-5)
         np.testing.assert_allclose(result[3, 0, 0], 500.0, atol=1e-5)
+
+    def test_load_tile_keeps_only_listed_bands(self, tmp_path):
+        rgb_dir = tmp_path / "rgb"
+        _make_multiband_tile(rgb_dir, "tile_0000", [10.0, 20.0, 30.0])
+        layers = [
+            _resolved(
+                _spec("rgb", bands=1, norm="rgb", band_indices=(1,)),
+                rgb_dir,
+            ),
+        ]
+        reg = LayerRegistry(layers)
+        result = reg.load_tile("tile_0000", 8)
+        assert result.shape == (1, 8, 8)
+        np.testing.assert_allclose(result[0, 0, 0], 20.0 / 255.0, atol=1e-5)
 
     def test_load_tile_skips_disabled(self, tmp_path):
         rgb_dir = tmp_path / "rgb"
@@ -311,6 +340,23 @@ class TestBuildLayerRegistry:
         assert reg.in_channels == 3
         assert reg.has_layer("rgb")
         assert not reg.has_layer("dem")
+
+    def test_build_rejects_band_index_count_mismatch(self, tmp_path):
+        rgb_dir = tmp_path / "rgb"
+        rgb_dir.mkdir()
+        config = {
+            "layers": {
+                "rgb": {
+                    "bands": 1,
+                    "normalization": "rgb",
+                    "enabled": True,
+                    "band_indices": [0, 1],
+                },
+            },
+            "paths": {"test_mode": {"layer_dirs": {"rgb": str(rgb_dir)}}},
+        }
+        with pytest.raises(ValueError, match="band_indices"):
+            build_layer_registry(config, tmp_path, "test_mode")
 
     def test_raises_when_enabled_layer_has_no_dir(self, tmp_path):
         config = {

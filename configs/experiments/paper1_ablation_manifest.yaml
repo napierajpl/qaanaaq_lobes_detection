@@ -1,0 +1,75 @@
+version: 1
+experiment_name: lobe_detection
+output_dir: data/paper1_results
+
+tables:
+  channel_ablation:
+    caption: "Effect of input channels on validation performance"
+    label: tab:channel_ablation
+    rows:
+      - run_label: "RGB + seg"
+        run_name: exp_01_baseline
+        experiment_yaml: exp_01_baseline.yaml
+      - run_label: "+ stripes + rough11"
+        run_name: exp_06_surface_roughness
+        experiment_yaml: exp_06_surface_roughness.yaml
+      - run_label: "+ multiscale rough"
+        run_name: exp_08_multiscale_roughness
+        experiment_yaml: exp_08_multiscale_roughness.yaml
+      - run_label: "+ slope geometry (11ch)"
+        run_name: exp_17_slope_geometry_full
+        experiment_yaml: exp_17_slope_geometry_full.yaml
+      - run_label: "11ch (current best stack)"
+        run_name: exp_26_simplified_11ch
+        experiment_yaml: exp_26_simplified_11ch.yaml
+
+  module_ablation:
+    caption: "SE and PPM module ablation"
+    label: tab:module_ablation
+    rows:
+      - run_label: "Baseline (no SE/PPM)"
+        run_name: exp_17_slope_geometry_full
+        experiment_yaml: exp_17_slope_geometry_full.yaml
+      - run_label: "+ SE + PPM"
+        run_name: exp_16_se_ppm
+        experiment_yaml: exp_16_se_ppm.yaml
+
+  loss_ablation:
+    caption: "Loss function comparison"
+    label: tab:loss_ablation
+    rows:
+      - run_label: "BCE"
+        run_name: exp_01_baseline
+        experiment_yaml: exp_01_baseline.yaml
+      - run_label: "BCE + pos_weight"
+        run_name: exp_03_bce_pos_weight
+        experiment_yaml: exp_03_bce_pos_weight.yaml
+      - run_label: "BCE + Dice"
+        run_name: exp_14_bce_soft_dice
+        experiment_yaml: exp_14_bce_soft_dice.yaml
+      - run_label: "ACL (Dice + Focal)"
+        run_name: exp_27_acl
+        experiment_yaml: exp_27_acl.yaml
+
+  illumination_ablation:
+    caption: "Illumination subset comparison"
+    label: tab:illumination_ablation
+    rows:
+      - run_label: "Sun only"
+        run_name: exp_01_baseline
+        experiment_yaml: exp_01_baseline.yaml
+      - run_label: "Sun + shadow"
+        run_name: exp_00_all_tiles
+        experiment_yaml: exp_00_all_tiles.yaml
+
+  model_comparison:
+    caption: "Model comparison (CNN variants and classical baseline)"
+    label: tab:model_comparison
+    rows:
+      - run_label: "SatlasPretrain U-Net"
+        run_name: exp_26_simplified_11ch
+        experiment_yaml: exp_26_simplified_11ch.yaml
+      - run_label: "Random Forest"
+        run_name: paper1_rf_baseline
+        source: rf_baseline
+        skip_run: true

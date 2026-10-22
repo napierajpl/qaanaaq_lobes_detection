@@ -31,7 +31,7 @@ class TestCreateCriterionSupported:
         if loss_name == "bce_dice":
             config["bce_pos_weight"] = 5.0
         criterion = create_criterion(config)
-        if loss_name in ("bce", "bce_dice"):
+        if loss_name in ("bce", "bce_dice", "acl_v2"):
             pred = torch.rand(2, 1, 8, 8)
             target = torch.rand(2, 1, 8, 8)
         else:
@@ -87,6 +87,24 @@ class TestCreateCriterionSupported:
         target[:, :, :2, :] = 1.0
         loss = criterion(pred, target)
         assert loss.dim() == 0
+
+    def test_acl_v2_binary(self):
+        from src.models.losses import BinaryACLLoss
+
+        config = {
+            "loss_function": "acl_v2",
+            "acl_lambda": 0.5,
+            "focal_alpha": 0.75,
+            "focal_gamma": 2.0,
+        }
+        criterion = create_criterion(config, target_mode="binary")
+        assert isinstance(criterion, BinaryACLLoss)
+        pred = torch.full((2, 1, 4, 4), 0.35)
+        target = torch.zeros((2, 1, 4, 4))
+        target[:, :, :2, :] = 1.0
+        loss = criterion(pred, target)
+        assert loss.dim() == 0
+        assert loss.item() > 0.0
 
 
 class TestCreateCriterionUnknown:

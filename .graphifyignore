@@ -1,0 +1,34 @@
+# Code-only graph (AST extraction, no LLM API key).
+# Ignore docs/images; index Python source trees only.
+*
+!src/
+!src/**
+!scripts/
+!scripts/**
+!tests/
+!tests/**
+!pipelines/
+!pipelines/**
+
+# Exclude non-Python files inside allowed trees
+*.yaml
+*.yml
+*.md
+*.json
+*.txt
+*.html
+
+# Large or generated artifacts
+mlruns/
+mlartifacts/
+logs/
+data/
+personal/
+screenshots/
+qgis_project/
+*.tif
+*.tiff
+*.shp
+*.shx
+*.dbf
+optuna_results/

@@ -1,4 +1,5 @@
 import random
+from pathlib import Path
 
 import pytest
 import torch
@@ -9,11 +10,16 @@ from src.training.dataloader import (
     build_train_sampler,
     compute_illumination_sample_weights,
     get_all_tile_ids_from_dirs,
+    get_background_candidates,
     load_filtered_tiles,
     save_extended_training_tiles,
     _apply_color_augmentation,
     _color_params_from_config,
     _resolve_per_illumination_config,
+    _background_cache_fingerprint,
+    _load_background_candidates_cache,
+    _save_background_candidates_cache,
+    _background_candidates_cache_path,
 )
 
 
@@ -363,3 +369,98 @@ class TestBuildTrainSampler:
         # auto-balanced: expect roughly equal sun/shadow → 50% each, big tolerance
         # for sample noise on 125 draws.
         assert 35 <= shadow_draws <= 90
+
+
+# ── background candidates cache ─────────────────────────────────────
+
+
+class TestBackgroundCandidatesCache:
+    def _write_registry(self, path: Path, tiles: dict) -> None:
+        import json
+        path.write_text(
+            json.dumps({"metadata": {}, "tiles": tiles}),
+            encoding="utf-8",
+        )
+
+    def _setup_tile_dirs(self, tmp_path, feat_ids, tgt_ids):
+        feat_dir = tmp_path / "features"
+        tgt_dir = tmp_path / "targets"
+        feat_dir.mkdir()
+        tgt_dir.mkdir()
+        for tid in feat_ids:
+            (feat_dir / f"tile_{tid}.tif").write_bytes(b"")
+        for tid in tgt_ids:
+            (tgt_dir / f"tile_{tid}.tif").write_bytes(b"")
+        return feat_dir, tgt_dir
+
+    def test_cache_hit_skips_rescan(self, tmp_path):
+        feat_dir, tgt_dir = self._setup_tile_dirs(
+            tmp_path, {"bg_0001", "lobe_0001"}, {"bg_0001", "lobe_0001"},
+        )
+        reg_path = tmp_path / "tile_registry.json"
+        self._write_registry(reg_path, {
+            "tile_bg_0001": {"filtering": {"is_white": False}},
+            "tile_lobe_0001": {"filtering": {"is_white": False}},
+        })
+        valid = {"tile_lobe_0001"}
+        first = get_background_candidates(
+            feat_dir, tgt_dir, valid, registry_path=reg_path, show_progress=False,
+        )
+        cache_path = _background_candidates_cache_path(reg_path, feat_dir)
+        assert cache_path.exists()
+        (feat_dir / "tile_bg_0002.tif").write_bytes(b"")
+        (tgt_dir / "tile_bg_0002.tif").write_bytes(b"")
+        second = get_background_candidates(
+            feat_dir, tgt_dir, valid, registry_path=reg_path, show_progress=False,
+        )
+        assert second == first
+        assert len(second) == 1
+        assert second[0]["tile_id"] == "tile_bg_0001"
+
+    def test_valid_tile_set_change_invalidates_cache(self, tmp_path):
+        feat_dir, tgt_dir = self._setup_tile_dirs(
+            tmp_path, {"bg_0001", "lobe_0001"}, {"bg_0001", "lobe_0001"},
+        )
+        reg_path = tmp_path / "tile_registry.json"
+        self._write_registry(reg_path, {
+            "tile_bg_0001": {"filtering": {"is_white": False}},
+            "tile_lobe_0001": {"filtering": {"is_white": False}},
+        })
+        first = get_background_candidates(
+            feat_dir, tgt_dir, {"tile_lobe_0001"}, registry_path=reg_path, show_progress=False,
+        )
+        second = get_background_candidates(
+            feat_dir, tgt_dir, set(), registry_path=reg_path, show_progress=False,
+        )
+        assert {c["tile_id"] for c in first} == {"tile_bg_0001"}
+        assert {c["tile_id"] for c in second} == {"tile_bg_0001", "tile_lobe_0001"}
+
+    def test_registry_mtime_invalidation(self, tmp_path):
+        feat_dir, tgt_dir = self._setup_tile_dirs(tmp_path, {"bg_0001"}, {"bg_0001"})
+        reg_path = tmp_path / "tile_registry.json"
+        self._write_registry(reg_path, {"tile_bg_0001": {"filtering": {"is_white": False}}})
+        valid: set = set()
+        get_background_candidates(feat_dir, tgt_dir, valid, registry_path=reg_path, show_progress=False)
+        import time
+        time.sleep(0.01)
+        self._write_registry(reg_path, {
+            "tile_bg_0001": {"filtering": {"is_white": False}},
+            "tile_bg_0002": {"filtering": {"is_white": False}},
+        })
+        (feat_dir / "tile_bg_0002.tif").write_bytes(b"")
+        (tgt_dir / "tile_bg_0002.tif").write_bytes(b"")
+        refreshed = get_background_candidates(
+            feat_dir, tgt_dir, valid, registry_path=reg_path, show_progress=False,
+        )
+        assert {c["tile_id"] for c in refreshed} == {"tile_bg_0001", "tile_bg_0002"}
+
+    def test_fingerprint_helpers_round_trip(self, tmp_path):
+        reg_path = tmp_path / "tile_registry.json"
+        reg_path.write_text("{}", encoding="utf-8")
+        fp = _background_cache_fingerprint({"a", "b"}, reg_path, 0.95)
+        cache_path = tmp_path / "cache.json"
+        candidates = [{"tile_id": "bg_0001", "features_path": "x", "targets_path": "y"}]
+        _save_background_candidates_cache(cache_path, fp, candidates)
+        loaded = _load_background_candidates_cache(cache_path, fp)
+        assert loaded == candidates
+        assert _load_background_candidates_cache(cache_path, {**fp, "white_threshold": 0.9}) is None

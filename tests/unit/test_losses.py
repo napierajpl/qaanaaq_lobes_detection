@@ -4,6 +4,7 @@ import torch.nn as nn
 
 from src.models.losses import (
     ACLLoss,
+    BinaryACLLoss,
     BCEWithLabelSmoothing,
     CombinedLoss,
     DiceLoss,
@@ -313,3 +314,28 @@ class TestACLLoss:
         loss = ACLLoss()(pred, target)
         loss.backward()
         assert pred.grad is not None
+
+
+class TestBinaryACLLoss:
+    def test_lambda_blend(self, binary_pred, binary_target):
+        loss_dice = BinaryACLLoss(acl_lambda=1.0)(binary_pred, binary_target)
+        loss_focal = BinaryACLLoss(acl_lambda=0.0)(binary_pred, binary_target)
+        loss_mix = BinaryACLLoss(acl_lambda=0.5)(binary_pred, binary_target)
+        expected = 0.5 * loss_dice.item() + 0.5 * loss_focal.item()
+        assert loss_mix.item() == pytest.approx(expected, rel=1e-4)
+
+    def test_gradients_flow_below_threshold(self):
+        pred = torch.full((1, 1, 4, 4), 0.35, requires_grad=True)
+        target = torch.zeros(1, 1, 4, 4)
+        target[:, :, 1:3, 1:3] = 1.0
+        loss = BinaryACLLoss()(pred, target)
+        loss.backward()
+        assert pred.grad is not None
+        assert pred.grad.abs().sum().item() > 0.0
+
+    def test_perfect_match_low_loss(self):
+        target = torch.zeros(1, 1, 8, 8)
+        target[:, :, 2:6, 2:6] = 1.0
+        pred = target.clone()
+        loss = BinaryACLLoss()(pred, target)
+        assert loss.item() < 0.05

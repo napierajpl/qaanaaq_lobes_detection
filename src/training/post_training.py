@@ -96,6 +96,8 @@ def run_post_training_visualization(
 
     logger.info("=== Creating Training Plots ===")
     loss_plot_options["training_duration_seconds"] = elapsed_seconds
+    if result.stop_reason:
+        loss_plot_options["stop_reason"] = result.stop_reason
     figures = create_training_plots(
         result.metrics_history, result.baseline_mae, loss_plot_options=loss_plot_options
     )

@@ -1,6 +1,8 @@
 """Data loading utilities for training."""
 
 import json
+import hashlib
+import logging as _logging
 import random
 from collections import Counter
 from pathlib import Path
@@ -59,6 +61,65 @@ import logging as _logging
 _bg_logger = _logging.getLogger(__name__)
 
 
+def _background_candidates_cache_path(
+    registry_path: Optional[Path],
+    features_dir: Path,
+) -> Path:
+    reg = Path(registry_path) if registry_path else Path(features_dir).parent / "tile_registry.json"
+    return reg.parent / "background_candidates_cache.json"
+
+
+def _background_cache_fingerprint(
+    valid_tile_ids: Set[str],
+    registry_path: Path,
+    white_threshold: float,
+) -> dict:
+    ids_blob = hashlib.sha256(",".join(sorted(valid_tile_ids)).encode()).hexdigest()
+    reg = Path(registry_path)
+    return {
+        "valid_tile_ids_sha256": ids_blob,
+        "registry_mtime_ns": int(reg.stat().st_mtime_ns) if reg.exists() else None,
+        "white_threshold": white_threshold,
+    }
+
+
+def _load_background_candidates_cache(
+    cache_path: Path,
+    fingerprint: dict,
+) -> Optional[List[dict]]:
+    if not cache_path.exists():
+        return None
+    with open(cache_path, encoding="utf-8") as f:
+        payload = json.load(f)
+    if payload.get("fingerprint") != fingerprint:
+        return None
+    candidates = payload.get("candidates")
+    if not isinstance(candidates, list):
+        return None
+    _bg_logger.info(
+        "Loaded %d background candidates from cache %s",
+        len(candidates),
+        cache_path,
+    )
+    return candidates
+
+
+def _save_background_candidates_cache(
+    cache_path: Path,
+    fingerprint: dict,
+    candidates: List[dict],
+) -> None:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"fingerprint": fingerprint, "candidates": candidates}
+    with open(cache_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    _bg_logger.info(
+        "Saved %d background candidates to cache %s",
+        len(candidates),
+        cache_path,
+    )
+
+
 def _get_non_white_ids_from_registry(registry_path: Path) -> Optional[Set[str]]:
     if registry_path is None or not Path(registry_path).exists():
         return None
@@ -82,11 +143,16 @@ def get_background_candidates(
 ) -> List[dict]:
     features_dir = Path(features_dir)
     targets_dir = Path(targets_dir)
+    reg_path = Path(registry_path) if registry_path else features_dir.parent / "tile_registry.json"
+    cache_path = _background_candidates_cache_path(reg_path, features_dir)
+    fingerprint = _background_cache_fingerprint(valid_tile_ids, reg_path, white_threshold)
+    cached = _load_background_candidates_cache(cache_path, fingerprint)
+    if cached is not None:
+        return cached
+
     all_ids = get_all_tile_ids_from_dirs(features_dir, targets_dir)
 
-    non_white_ids = _get_non_white_ids_from_registry(
-        registry_path or features_dir.parent / "tile_registry.json"
-    )
+    non_white_ids = _get_non_white_ids_from_registry(reg_path)
 
     if non_white_ids is None:
         _bg_logger.warning(
@@ -132,6 +198,7 @@ def get_background_candidates(
             "features_path": features_rel,
             "targets_path": targets_rel,
         })
+    _save_background_candidates_cache(cache_path, fingerprint, candidates)
     return candidates
 
 

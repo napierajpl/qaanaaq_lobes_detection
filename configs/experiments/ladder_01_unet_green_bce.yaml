@@ -1,0 +1,78 @@
+# Ladder 01 — one band, plain U-Net, BCE, clean random weights.
+# No terrain gradient, no segmentation, no warm start from a lobe checkpoint.
+# Green is band index 1 (0=red, 1=green, 2=blue): the only RGB band with a
+# large permutation-importance drop on exp_22.
+# Run alone. Do not chain the later stages until this one is in the diary.
+experiment_name: "ladder_01_unet_green_bce"
+run_intention: "clean U-Net; green only; BCE; no aug; no terrain; all illumination"
+mode: "production"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+    bands: 1
+    band_indices: [1]
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: false
+  slope_stripes:
+    enabled: false
+  surface_roughness_5:
+    enabled: false
+  surface_roughness_11:
+    enabled: false
+  surface_roughness_21:
+    enabled: false
+  slope_magnitude_dem:
+    enabled: false
+  slope_aspect_sin:
+    enabled: false
+  slope_aspect_cos:
+    enabled: false
+  illumination_flag:
+    enabled: false
+  illumination_is_sun:
+    enabled: false
+  illumination_is_shadow:
+    enabled: false
+  illumination_is_mixed:
+    enabled: false
+
+model:
+  architecture: "unet"
+  base_channels: 64
+  dropout: 0.2
+  use_se: false
+  use_ppm: false
+
+training:
+  loss_function: "bce"
+  # First run at 1e-4 stopped at epoch 25 on the overfit gap. This rerun halves it.
+  learning_rate: 0.00005
+  batch_size: 4
+  num_epochs: 100
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler: "ReduceLROnPlateau"
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.001
+  max_overfit_gap_ratio: 0.40
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 1.0
+  dataloader_num_workers: 0
+  illumination_filter: "all"
+  augmentation: false
+  background_ratio: 0.0

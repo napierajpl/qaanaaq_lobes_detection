@@ -165,6 +165,7 @@ def plot_loss(
     run_intention: Optional[str] = None,
     learning_rate: Optional[List[float]] = None,
     val_iou: Optional[List[float]] = None,
+    stop_reason: Optional[str] = None,
 ) -> plt.Figure:
     fig, (ax, ax_iou, ax_lr) = plt.subplots(
         3, 1, figsize=(10, 8), sharex=True,
@@ -207,6 +208,7 @@ def plot_loss(
         config_summary, num_train_tiles, num_val_tiles,
         training_start_datetime, training_duration_seconds,
         config_extra_lines=config_extra_lines,
+        stop_reason=stop_reason,
     )
     if info_lines:
         fig.subplots_adjust(left=0.28, bottom=0.10, right=0.88, top=0.92)
@@ -229,6 +231,9 @@ def _build_loss_plot_info_lines(
     **kwargs,
 ) -> List[str]:
     info_lines: List[str] = []
+    stop_reason = kwargs.get("stop_reason")
+    if stop_reason:
+        info_lines.append(f"stop: {stop_reason}")
     if early_stopping_patience is not None and early_stop_counter is not None:
         early_note = "Early stop: val_loss"
         if early_stopping_min_delta is not None and early_stopping_min_delta > 0:
@@ -352,6 +357,7 @@ def create_training_plots(
             run_intention=opts.get('run_intention'),
             learning_rate=metrics_history.get('learning_rate'),
             val_iou=metrics_history.get('val_iou'),
+            stop_reason=opts.get('stop_reason'),
         )
         figures['loss'] = fig
         if output_dir:

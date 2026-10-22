@@ -1,0 +1,75 @@
+# Side run, not a ladder stage. Same plain U-Net and BCE as the saved
+# green-only rerun (learning rate 5e-5, batch 4). The only input is the
+# slope-stripe channel: image coherence times alignment with the DEM slope.
+# Compare val IoU with ladder_01 run 502adeb9 (0.232). Then return to RGB.
+experiment_name: "curiosity_slope_stripes_only"
+run_intention: "curiosity: slope stripes alone; same U-Net and BCE as green-only 5e-5"
+mode: "production"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: false
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: false
+  slope_stripes:
+    enabled: true
+    bands: 1
+  surface_roughness_5:
+    enabled: false
+  surface_roughness_11:
+    enabled: false
+  surface_roughness_21:
+    enabled: false
+  slope_magnitude_dem:
+    enabled: false
+  slope_aspect_sin:
+    enabled: false
+  slope_aspect_cos:
+    enabled: false
+  illumination_flag:
+    enabled: false
+  illumination_is_sun:
+    enabled: false
+  illumination_is_shadow:
+    enabled: false
+  illumination_is_mixed:
+    enabled: false
+
+model:
+  architecture: "unet"
+  base_channels: 64
+  dropout: 0.2
+  use_se: false
+  use_ppm: false
+
+training:
+  loss_function: "bce"
+  learning_rate: 0.00005
+  batch_size: 4
+  num_epochs: 100
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler: "ReduceLROnPlateau"
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.001
+  max_overfit_gap_ratio: 0.40
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 1.0
+  dataloader_num_workers: 0
+  illumination_filter: "all"
+  augmentation: false
+  background_ratio: 0.0

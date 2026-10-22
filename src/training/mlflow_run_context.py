@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 import matplotlib.pyplot as plt
 import mlflow
 
+from src.utils.mlflow_plot_utils import rgb_channel_label
 from src.utils.mlflow_utils import log_training_config, get_intention_suggestion
 from src.utils.proximity_utils import infer_proximity_token, detect_proximity_params
 
@@ -34,10 +35,17 @@ def _build_loss_function_label(config: dict) -> str:
     return loss_fn
 
 
-def _build_channels_label(config: dict) -> str:
+def _enabled_channel_labels(config: dict) -> List[str]:
     layers = config.get("layers", {})
-    enabled = [name for name, spec in layers.items() if spec.get("enabled", False)]
-    return "+".join(enabled) if enabled else "?"
+    labels = []
+    for name, spec in layers.items():
+        if not spec.get("enabled", False):
+            continue
+        if name == "rgb":
+            labels.append(rgb_channel_label(spec.get("band_indices"), spec.get("bands")))
+        else:
+            labels.append(name)
+    return labels or ["?"]
 
 
 def build_loss_plot_options(
@@ -53,7 +61,6 @@ def build_loss_plot_options(
     target_mode = (config.get("target_mode") or "proximity").lower()
     out_act = "sigmoid" if target_mode == "binary" else config.get("model", {}).get("output_activation", "?")
     loss_label = _build_loss_function_label(config)
-    channels_label = _build_channels_label(config)
     aug_on = da.get("augmentation", False)
     bg_ratio = da.get("background_ratio", 0.0)
     parts = [
@@ -72,9 +79,8 @@ def build_loss_plot_options(
         f"tile={da.get('tile_size', '?')}",
         f"train_split={_fmt_config_value(da.get('train_split'))}",
     ]
-    channel_names = channels_label.split("+")
     extra_lines = ["channels:"]
-    extra_lines.extend(f"  + {ch}" for ch in channel_names)
+    extra_lines.extend(f"  + {ch}" for ch in _enabled_channel_labels(config))
     extra_lines.append(f"augmentation: {'on' if aug_on else 'off'}")
     if bg_ratio > 0:
         extra_lines.append(f"background: {bg_ratio:.0%} of train set")

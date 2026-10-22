@@ -54,6 +54,7 @@ from src.training.post_training import (
     run_post_training_visualization,
     save_mlflow_model_if_enabled,
 )
+from src.training.checkpoint_backup import backup_named_best_checkpoint
 from src.training.visualization import (
     get_representative_tile_ids_for_viz,
     resolve_representative_tiles,
@@ -355,11 +356,18 @@ def train_model_with_config(
             config_snapshot=config_snapshot,
             representative_tiles=rep_tiles,
             viz_interval_seconds=viz_interval,
+            loss_plot_options=loss_plot_options,
         )
         best_val_loss = result.best_val_loss
         best_val_mae = result.best_val_mae
         best_val_iou = result.best_val_iou
         epoch = result.last_epoch
+
+        if best_model_path.exists():
+            try:
+                backup_named_best_checkpoint(best_model_path, models_dir, run_name)
+            except OSError:
+                logger.warning("Failed final named checkpoint backup", exc_info=True)
 
         log_final_metrics_and_trial_attrs(best_val_loss, best_val_mae, best_val_iou, trial)
         print_mlflow_run_end(run_name, best_val_loss, trial)

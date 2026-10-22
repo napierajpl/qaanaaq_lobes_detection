@@ -24,7 +24,11 @@ from src.training.setup import (
     prepare_tiles_and_splits,
 )
 from src.training.trainer import validate
-from src.training.training_config import resolve_training_paths, validate_in_channels
+from src.training.training_config import (
+    resolve_training_paths,
+    validate_in_channels,
+    get_normalization_stats,
+)
 from src.utils.path_utils import get_project_root, resolve_path
 
 logging.basicConfig(
@@ -92,6 +96,11 @@ def _build_model(config: dict, in_channels: int, target_mode: str, device: torch
 def _build_val_loader(config: dict, args: argparse.Namespace, project_root: Path) -> Tuple[List[dict], torch.utils.data.DataLoader, dict]:
     resolved = resolve_training_paths(config, args.mode, project_root, None)
     train_tiles, val_tiles, _, _ = prepare_tiles_and_splits(config, resolved)
+    extended_path = resolved.filtered_tiles_path.parent / "extended_training_tiles.json"
+    use_bg_aug = config["data"].get("use_background_and_augmentation", False)
+    get_normalization_stats(
+        train_tiles, resolved.layer_registry, use_bg_aug, extended_path,
+    )
     if args.batch_size is not None:
         config["training"]["batch_size"] = int(args.batch_size)
     _, val_loader = create_training_dataloaders(train_tiles, val_tiles, resolved, config)

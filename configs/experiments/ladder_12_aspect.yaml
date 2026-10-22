@@ -1,0 +1,77 @@
+# Ladder 12 — one change vs ladder_11: aspect as sin and cos together.
+# The two bands are one encoding.
+experiment_name: "ladder_12_aspect"
+run_intention: "add aspect sin and cos"
+mode: "production"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+    bands: 3
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: true
+  slope_stripes:
+    enabled: true
+  surface_roughness_5:
+    enabled: true
+  surface_roughness_11:
+    enabled: true
+  surface_roughness_21:
+    enabled: true
+  slope_magnitude_dem:
+    enabled: true
+  slope_aspect_sin:
+    enabled: true
+  slope_aspect_cos:
+    enabled: true
+  illumination_flag:
+    enabled: false
+  illumination_is_sun:
+    enabled: false
+  illumination_is_shadow:
+    enabled: false
+  illumination_is_mixed:
+    enabled: false
+
+model:
+  architecture: "satlaspretrain_unet"
+  use_se: false
+  use_ppm: false
+  decoder_dropout: 0.2
+  encoder:
+    name: "resnet50"
+    pretrained: true
+    freeze_encoder: true
+    unfreeze_after_epoch: 10
+
+training:
+  loss_function: "bce"
+  learning_rate: 0.000015
+  batch_size: 12
+  num_epochs: 100
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler: "ReduceLROnPlateau"
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.001
+  max_overfit_gap_ratio: 0.40
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 1.0
+  dataloader_num_workers: 0
+  illumination_filter: "all"
+  augmentation: true
+  background_ratio: 0.0

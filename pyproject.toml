@@ -31,6 +31,9 @@ black = "^24.0.0"
 ruff = "^0.4.0"
 # Note: optuna is installed manually with: poetry run pip install optuna
 # Not included in pyproject.toml to avoid torch version conflicts
+# Note: graphify is installed manually with:
+# poetry run pip install "graphifyy @ git+https://github.com/safishamsi/graphify.git@v0.8.41"
+# Not included in pyproject.toml to avoid torch version conflicts
 
 [tool.poetry.group.notify.dependencies]
 gtts = "^2.5.0"

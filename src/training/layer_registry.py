@@ -31,6 +31,7 @@ class LayerSpec:
     metadata_key: Optional[str] = None
     metadata_map: Optional[Dict[str, float]] = None
     metadata_default: float = 0.0
+    band_indices: Optional[Tuple[int, ...]] = None
 
 
 @dataclass
@@ -152,6 +153,7 @@ class LayerRegistry:
         with rasterio.open(path) as src:
             data = src.read()
         data = np.asarray(data, dtype=np.float32)
+        data = self._select_bands(data, layer.spec)
         if norm == "rgb":
             return normalize_rgb(data)
         if norm == "standardize":
@@ -167,6 +169,19 @@ class LayerRegistry:
         raise ValueError(
             f"Unknown normalization '{norm}' for layer '{layer.spec.name}'"
         )
+
+    @staticmethod
+    def _select_bands(data: np.ndarray, spec: LayerSpec) -> np.ndarray:
+        if spec.band_indices is None:
+            return data
+        n_bands = int(data.shape[0])
+        for index in spec.band_indices:
+            if index < 0 or index >= n_bands:
+                raise ValueError(
+                    f"Layer '{spec.name}' band index {index} is outside "
+                    f"0..{n_bands - 1}"
+                )
+        return data[list(spec.band_indices)]
 
     @staticmethod
     def _load_segmentation(
@@ -223,6 +238,19 @@ class LayerRegistry:
 # ── factory ─────────────────────────────────────────────────────────
 
 
+def _parse_band_indices(name: str, layer_config: dict) -> Optional[Tuple[int, ...]]:
+    raw = layer_config.get("band_indices")
+    if raw is None:
+        return None
+    indices = tuple(int(i) for i in raw)
+    if len(indices) != int(layer_config["bands"]):
+        raise ValueError(
+            f"Layer '{name}' band_indices has length {len(indices)} "
+            f"but bands is {layer_config['bands']}"
+        )
+    return indices
+
+
 def build_layer_registry(
     config: dict,
     project_root: Path,
@@ -237,6 +265,7 @@ def build_layer_registry(
 
     resolved: List[ResolvedLayer] = []
     for name, lc in layers_config.items():
+        band_indices = _parse_band_indices(name, lc)
         spec = LayerSpec(
             name=name,
             bands=lc["bands"],
@@ -247,6 +276,7 @@ def build_layer_registry(
             metadata_key=lc.get("metadata_key"),
             metadata_map=lc.get("metadata_map"),
             metadata_default=float(lc.get("metadata_default", 0.0)),
+            band_indices=band_indices,
         )
         if spec.source == "metadata":
             if spec.bands != 1:

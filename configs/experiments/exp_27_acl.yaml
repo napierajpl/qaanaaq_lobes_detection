@@ -1,0 +1,87 @@
+# exp_27 — ACL loss on exp_26 stack (2026-06-21).
+#
+# Same 11ch / SE+PPM / weighted illumination sampler as exp_26; only change is
+# loss_function acl (Gully-ERFNet: λ·Dice + (1−λ)·Focal). Warm-start exp_26 ep43.
+experiment_name: "exp_27_acl"
+run_intention: "exp_26 stack with ACL loss (Dice+Focal); warm-start best_model_exp26.pt; test Gully-ERFNet loss on lobes"
+mode: "production"
+init_weights_from: "data/models/production/best_model_exp26.pt"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: true
+  slope_stripes:
+    enabled: true
+  surface_roughness_5:
+    enabled: true
+  surface_roughness_11:
+    enabled: true
+  surface_roughness_21:
+    enabled: true
+  slope_magnitude_dem:
+    enabled: true
+  slope_aspect_sin:
+    enabled: true
+  slope_aspect_cos:
+    enabled: true
+  illumination_flag:
+    enabled: false
+
+model:
+  use_se: true
+  use_ppm: true
+  encoder:
+    freeze_encoder: false
+    unfreeze_after_epoch: 0
+  decoder_dropout: 0.2
+
+training:
+  loss_function: "acl"
+  acl_lambda: 0.5
+  iou_threshold: 0.5
+  focal_alpha: 0.75
+  focal_gamma: 2.0
+  learning_rate: 0.000005
+  batch_size: 12
+  num_epochs: 300
+  early_stopping_patience: 30
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler_patience: 8
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.01
+  max_overfit_gap_ratio: 0.6
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 1.0
+  dataloader_num_workers: 0
+  illumination_filter: "all"
+  augmentation: true
+  augmentation_config:
+    geometric: true
+    color: true
+    gamma: true
+    hue: true
+    contrast_range: [0.55, 1.45]
+    saturation_range: [0.55, 1.45]
+    brightness_range: [-0.25, 0.25]
+    gamma_range: [0.68, 1.32]
+    hue_range: [-0.08, 0.08]
+    noise_std: 0.06
+  background_ratio: 0.5
+  sampler:
+    type: weighted_illumination
+    replacement: true

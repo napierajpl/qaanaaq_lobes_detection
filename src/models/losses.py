@@ -42,6 +42,63 @@ class BCEPlusSoftDiceLoss(nn.Module):
         return (1.0 - w) * bce + w * soft_dice
 
 
+class SoftDiceLoss(nn.Module):
+    def __init__(self, smooth: float = 1e-6):
+        super().__init__()
+        self.smooth = float(smooth)
+
+    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        p = pred.clamp(1e-7, 1.0 - 1e-7)
+        t = target
+        inter = (p * t).sum()
+        dice = (2.0 * inter + self.smooth) / (p.sum() + t.sum() + self.smooth)
+        return 1.0 - dice
+
+
+class BinaryFocalBCELoss(nn.Module):
+    """Sigmoid focal loss (Lin et al. 2017) for binary segmentation in [0, 1]."""
+
+    def __init__(self, alpha: float = 0.75, gamma: float = 2.0):
+        super().__init__()
+        self.alpha = float(alpha)
+        self.gamma = float(gamma)
+
+    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        eps = 1e-7
+        p = pred.clamp(eps, 1.0 - eps)
+        t = target
+        loss_pos = -self.alpha * ((1.0 - p) ** self.gamma) * torch.log(p)
+        loss_neg = -(1.0 - self.alpha) * (p ** self.gamma) * torch.log(1.0 - p)
+        return (t * loss_pos + (1.0 - t) * loss_neg).mean()
+
+
+class BinaryACLLoss(nn.Module):
+    """
+    Gully-ERFNet-style ACL for binary sigmoid outputs: λ·soft Dice + (1−λ)·binary focal BCE.
+
+    Use loss_function acl_v2 with target_mode binary. Legacy acl uses hard Dice + regression
+    focal and is intended for proximity maps only.
+    """
+
+    def __init__(
+        self,
+        acl_lambda: float = 0.5,
+        dice_smooth: float = 1e-6,
+        focal_alpha: float = 0.75,
+        focal_gamma: float = 2.0,
+    ):
+        super().__init__()
+        self.acl_lambda = float(acl_lambda)
+        self.soft_dice = SoftDiceLoss(smooth=dice_smooth)
+        self.focal_bce = BinaryFocalBCELoss(alpha=focal_alpha, gamma=focal_gamma)
+
+    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        lam = self.acl_lambda
+        dice = self.soft_dice(pred, target)
+        focal = self.focal_bce(pred, target)
+        return lam * dice + (1.0 - lam) * focal
+
+
 class BCEWithLabelSmoothing(nn.Module):
     """BCE with optional label smoothing to reduce overfitting to hard 0/1 targets."""
 
@@ -474,8 +531,8 @@ class ACLLoss(nn.Module):
     """
     Adaptive Correction Loss (ACL): λ·Dice + (1−λ)·Focal.
 
-    From Gully-ERFNet (Li et al., IJDE 2025) for linear structures, severe imbalance,
-    and label noise. Combines overlap (Dice) with hard-example focus (Focal).
+    Legacy proximity/regression variant: hard-threshold Dice + regression FocalLoss.
+    For binary target_mode use BinaryACLLoss via loss_function acl_v2 instead.
     """
 
     def __init__(
