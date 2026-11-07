@@ -31,7 +31,7 @@ class TestCreateCriterionSupported:
         if loss_name == "bce_dice":
             config["bce_pos_weight"] = 5.0
         criterion = create_criterion(config)
-        if loss_name in ("bce", "bce_dice", "acl_v2"):
+        if loss_name in ("bce", "bce_dice", "bce_soft_iou", "acl_v2"):
             pred = torch.rand(2, 1, 8, 8)
             target = torch.rand(2, 1, 8, 8)
         else:
@@ -87,6 +87,23 @@ class TestCreateCriterionSupported:
         target[:, :, :2, :] = 1.0
         loss = criterion(pred, target)
         assert loss.dim() == 0
+
+    def test_bce_soft_iou_uses_unweighted_bce_and_the_union(self):
+        from src.models.losses import BCEPlusSoftIoULoss
+
+        criterion = create_criterion(
+            {"loss_function": "bce_soft_iou", "bce_iou_lambda": 1.0},
+            target_mode="binary",
+        )
+        assert isinstance(criterion, BCEPlusSoftIoULoss)
+        assert isinstance(criterion.bce, nn.BCELoss)
+        target = torch.zeros(1, 1, 4, 4)
+        target[0, 0, 0, 0] = 1.0
+        pred = torch.full_like(target, 0.9)
+        loss = criterion(pred, target)
+        intersection = 0.9
+        union = 0.9 * 16 + 1.0 - intersection
+        assert loss.item() == pytest.approx(1.0 - intersection / union, abs=1e-4)
 
     def test_acl_v2_binary(self):
         from src.models.losses import BinaryACLLoss

@@ -41,6 +41,16 @@ def _xlim_epochs(epochs: List[int]) -> Tuple[float, float]:
     return float(lo), float(hi)
 
 
+def _reached_unfreeze_epoch(
+    epochs: List[int],
+    freeze_encoder: Optional[bool],
+    unfreeze_after_epoch: Optional[int],
+) -> bool:
+    if not freeze_encoder or unfreeze_after_epoch is None or unfreeze_after_epoch <= 0:
+        return False
+    return bool(epochs) and max(epochs) >= unfreeze_after_epoch
+
+
 def _plot_learning_rate_axis(
     ax: plt.Axes,
     epochs: List[int],
@@ -188,11 +198,12 @@ def plot_loss(
     ax.set_title(title, fontsize=14, fontweight='bold')
     x_lo, x_hi = _xlim_epochs(epochs)
     ax.set_xlim(left=x_lo, right=x_hi)
-    if freeze_encoder and unfreeze_after_epoch is not None and unfreeze_after_epoch > 0:
+    if _reached_unfreeze_epoch(epochs, freeze_encoder, unfreeze_after_epoch):
         ax.axvline(x=unfreeze_after_epoch, color='green', linestyle='-', linewidth=1.2)
         label_y = y_max - 0.03 * (y_max - y_min) if y_max > y_min else y_max
         ax.text(unfreeze_after_epoch, label_y, 'unfreeze', rotation=90, fontsize=9,
                 color='green', va='bottom', ha='center')
+        ax.set_xlim(left=x_lo, right=x_hi)
     if early_stopping_patience is not None and early_stop_counter is not None and len(early_stop_counter) == len(epochs):
         ax2 = ax.twinx()
         ax2.bar(epochs, early_stop_counter, alpha=0.2, color='green', width=0.8)

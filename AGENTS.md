@@ -6,6 +6,7 @@ Project conventions and rules live in **`.cursor/rules/`**:
 - **graphify.mdc** — Always applied: consult `graphify-out/` knowledge graph before grepping the codebase.
 - **python-and-scripts.mdc** — When working with `**/*.py`: code style, file size, script refactoring.
 - **project-tracking.mdc** — When relevant: daily diary and improvements backlog locations.
+- **experiment-plots.mdc** — Always applied: link the loss plot when a training run has started.
 
 ## Codebase graph (graphify)
 

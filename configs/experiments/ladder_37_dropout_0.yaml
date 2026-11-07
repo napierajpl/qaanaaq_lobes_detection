@@ -1,0 +1,74 @@
+# Ladder 37 — one change vs stage 2: decoder dropout 0.0. Stage 18 already tested 0.3.
+experiment_name: "ladder_37_dropout_0"
+run_intention: "RGB; decoder dropout 0; plain U-Net; BCE; no aug"
+mode: "production"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+    bands: 3
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: false
+  slope_stripes:
+    enabled: false
+  surface_roughness_5:
+    enabled: false
+  surface_roughness_11:
+    enabled: false
+  surface_roughness_21:
+    enabled: false
+  slope_magnitude_dem:
+    enabled: false
+  slope_aspect_sin:
+    enabled: false
+  slope_aspect_cos:
+    enabled: false
+  illumination_flag:
+    enabled: false
+  illumination_is_sun:
+    enabled: false
+  illumination_is_shadow:
+    enabled: false
+  illumination_is_mixed:
+    enabled: false
+
+model:
+  architecture: "unet"
+  base_channels: 64
+  dropout: 0.0
+  use_se: false
+  use_ppm: false
+
+training:
+  loss_function: "bce"
+  learning_rate: 0.000025
+  batch_size: 4
+  num_epochs: 100
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler: "ReduceLROnPlateau"
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.001
+  max_overfit_gap_ratio: 0.40
+  no_learning_stop_epoch: 30
+  no_learning_min_iou: 0.05
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 1.0
+  dataloader_num_workers: 0
+  illumination_filter: "all"
+  augmentation: false
+  background_ratio: 0.0

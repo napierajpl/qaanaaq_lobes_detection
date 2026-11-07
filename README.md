@@ -371,7 +371,10 @@ poetry run python scripts/compare_experiments.py --runs exp_02_augmentation exp_
 
 Key config options available in experiment overrides:
 - `data.augmentation: true` — enable geometric (flips, 90° rotations) and color (contrast, saturation, brightness, noise) augmentation on all training tiles
-- `data.augmentation_config` — fine-tune augmentation parameters (contrast_range, saturation_range, brightness_range, noise_std)
+- `data.augmentation_config` — fine-tune augmentation parameters (contrast_range, saturation_range, brightness_range, noise_std); switches `geometric`, `geometric_rot90`, `geometric_flips`, `color` (all default true) and `random_crop_px: N` (translation-only random crops, default off). On this dataset flips/rotations hurt (the sun direction is a cue); photometric-only is the recommended setting.
+- `data.split_strategy: "random" | "spatial_blocks"` — `random` (default) is the legacy tile shuffle, which leaks ~60% of val/test area into training through tile overlap; `spatial_blocks` assigns whole N×N tile blocks to a split and drops training tiles adjacent to hold-out tiles. Options under `data.spatial_split`: `block_tiles` (6), `random_seed`, `n_candidates`, `train/val/test_fraction`. Inspect a split with `scripts/report_tile_splits.py`.
+- `training.seed: N` — seeds python/numpy/torch (default 42)
+- `model.architecture: "smp_unet"` — U-Net from `segmentation_models_pytorch` with an ImageNet-pretrained encoder (`model.encoder.name`, e.g. `resnet34`, `pretrained`, `freeze_encoder`); install with `poetry run pip install segmentation-models-pytorch`
 - `data.dataloader_num_workers: N` — DataLoader worker processes (default **0**; **>0** can help on Linux/WSL but on **Windows** often makes training *much* slower—keep **0** unless you benchmarked a gain)
 - `training.bce_pos_weight: N` — upweight positive (lobe) class in BCE loss
 - `training.max_overfit_gap_ratio: 0.6` — stop training when train-val gap exceeds 60% (overfitting detector)
@@ -551,6 +554,7 @@ For the synthetic dataset, the full segmentation raster is created by `create_se
 - **Segmentation**: `create_segmentation_layer.py` – OBIA-style segment ID raster (optional CNN hint), limited to boundary by default.
 - **Training resume**: `resume_from_saved.py` – show `warm_start_metadata.json`, optional loss preview, then continue with `train_model.py --resume` (see [Warm start (resume)](#warm-start-resume)).
 - **Analysis**: `compute_baseline_metrics.py`, `analyze_per_tile_performance.py`, `compare_runs.py`.
+- **Checkpoint evaluation**: `eval_line_metrics.py --config <experiment.yaml> --checkpoint <a.pt> [<b.pt> ...] --split val|test --thresholds 0.4,0.5` – pixel IoU (pooled and mean per tile) plus line-tolerant precision/recall/F1 of the predicted centreline against the label line at 1/2/3 m, per illumination group; several checkpoints are averaged (ensemble); `--min-object-px/--min-hole-px` apply morphological cleaning. `export_false_positives.py --out review.gpkg` – high-confidence predicted components far from any label as polygons for a QGIS review (columns `tile_id, illumination, area_m2, mean_prob, dist_m, review`); add confirmed lobes as lines to `data/raw/vector/loby liniowe.shp` and rerun `rasterize_vector.py` → `generate_proximity_map.py` → `create_tiles.py` for the targets.
 - **QGIS**: `generate_tile_index_shapefile.py` – tile index shapefile for the map; use `--tile-size 512` for 512×512 tiles (requires a registry in `train_512/`). **Synthetic parenthesis:** `generate_synthetic_parenthesis_shapefile.py --tile-size 256` (or `512`) – writes `tile_index.shp` and QML styles into the synthetic tile directory for QGIS.
 
 See `docs/PROJECT_STRUCTURE.md` for folder layout and `docs/` for guides (e.g. `training_how_it_works.md`, `training_visualization.md`, `OPTUNA_QUICK_START.md`, `synthetic_parenthesis_dataset.md`, `plan_synthetic_parenthesis_and_multiscale.md`).

@@ -42,6 +42,23 @@ class BCEPlusSoftDiceLoss(nn.Module):
         return (1.0 - w) * bce + w * soft_dice
 
 
+class BCEPlusSoftIoULoss(nn.Module):
+    def __init__(self, iou_lambda: float = 0.5, smooth: float = 1e-6):
+        super().__init__()
+        self.bce = nn.BCELoss()
+        self.iou_lambda = float(iou_lambda)
+        self.smooth = float(smooth)
+
+    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        bce = self.bce(pred, target)
+        p = pred.clamp(1e-7, 1.0 - 1e-7)
+        inter = (p * target).sum()
+        union = p.sum() + target.sum() - inter
+        soft_iou = (inter + self.smooth) / (union + self.smooth)
+        weight = self.iou_lambda
+        return (1.0 - weight) * bce + weight * (1.0 - soft_iou)
+
+
 class SoftDiceLoss(nn.Module):
     def __init__(self, smooth: float = 1e-6):
         super().__init__()

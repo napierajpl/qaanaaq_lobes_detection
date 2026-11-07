@@ -115,6 +115,12 @@ def _create_bce_dice(config: Dict[str, Any]) -> nn.Module:
     return BCEPlusSoftDiceLoss(pos_weight=float(pos_weight), dice_lambda=lam)
 
 
+def _create_bce_soft_iou(config: Dict[str, Any]) -> nn.Module:
+    from src.models.losses import BCEPlusSoftIoULoss
+
+    return BCEPlusSoftIoULoss(iou_lambda=float(config.get("bce_iou_lambda", 0.5)))
+
+
 def _create_bce(config: Dict[str, Any]) -> nn.Module:
     from src.models.losses import BCEWithLabelSmoothing
 
@@ -149,6 +155,7 @@ _LOSS_REGISTRY: Dict[str, Any] = {
     "acl_v2": _create_acl_v2,
     "bce": _create_bce,
     "bce_dice": _create_bce_dice,
+    "bce_soft_iou": _create_bce_soft_iou,
 }
 
 
@@ -242,4 +249,6 @@ def _criterion_description(name: str, config: Dict[str, Any]) -> str:
             f"BCEPlusSoftDiceLoss(pos_weight={config.get('bce_pos_weight')}, "
             f"dice_lambda={config.get('bce_dice_lambda', 0.5)})"
         )
+    if name == "bce_soft_iou":
+        return f"BCEPlusSoftIoULoss(iou_lambda={config.get('bce_iou_lambda', 0.5)})"
     return name

@@ -153,8 +153,8 @@ class SatlasPretrainUNet(nn.Module):
     _MODEL_IDENTIFIERS = {
         "resnet50": "Sentinel2_Resnet50_SI_RGB",
         "resnet152": "Sentinel2_Resnet152_SI_RGB",
-        "swin_v2_base": "Aerial_SwinB_SI",
-        "swin_v2_tiny": "Aerial_SwinT_SI",
+        "swin_v2_base": "Sentinel2_SwinB_SI_RGB",
+        "swin_v2_tiny": "Sentinel2_SwinT_SI_RGB",
     }
 
     def _load_encoder(self, encoder_name: str, pretrained: bool) -> nn.Module:

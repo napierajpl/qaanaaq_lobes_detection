@@ -160,6 +160,7 @@ def log_run_config_and_trial_metadata(
     log_training_config(config)
     mlflow.log_param("mode", mode)
     mlflow.log_param("target_mode", config.get("target_mode", "proximity"))
+    mlflow.log_param("training.seed", config.get("training", {}).get("seed", 42))
     mlflow.log_param("num_params", num_params)
     if applied_best_hparams is not None:
         hp = applied_best_hparams.get("hyperparameters") or {}
@@ -221,7 +222,7 @@ def log_run_config_and_trial_metadata(
             logger.debug("Failed to set trial user attributes", exc_info=True)
 
     mlflow.log_param("model.architecture", architecture)
-    if architecture == "satlaspretrain_unet":
+    if architecture in ("satlaspretrain_unet", "smp_unet"):
         enc_cfg = config["model"].get("encoder", {})
         mlflow.log_param("model.encoder_name", enc_cfg.get("name", "unknown"))
         mlflow.log_param("model.encoder_pretrained", enc_cfg.get("pretrained", False))

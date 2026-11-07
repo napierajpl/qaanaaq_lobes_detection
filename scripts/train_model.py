@@ -55,6 +55,7 @@ from src.training.post_training import (
     save_mlflow_model_if_enabled,
 )
 from src.training.checkpoint_backup import backup_named_best_checkpoint
+from src.training.seeding import seed_everything, seed_from_config
 from src.training.visualization import (
     get_representative_tile_ids_for_viz,
     resolve_representative_tiles,
@@ -140,6 +141,9 @@ def train_model_with_config(
     init_weights_from: Optional[Path] = None,
 ) -> float:
     project_root = get_project_root(Path(__file__))
+    seed = seed_from_config(config)
+    seed_everything(seed)
+    logger.info("Random seed: %d (training.seed)", seed)
     resolved = resolve_training_paths(config, mode, project_root, filtered_tiles_override)
     in_channels = validate_in_channels(config)
     log_training_config_summary(resolved, mode)

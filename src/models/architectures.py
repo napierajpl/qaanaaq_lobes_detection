@@ -5,6 +5,8 @@ U-Net architectures for semantic segmentation.
 import torch
 import torch.nn as nn
 
+from src.models.se_ppm import PyramidPoolingModule, SELayer
+
 
 def _bound_proximity(
     x: torch.Tensor,
@@ -78,6 +80,10 @@ class UNet(nn.Module):
         proximity_max: float = 0,
         output_activation: str = "clamp",
         sigmoid_temperature: float = 0.3,
+        use_se: bool = False,
+        use_ppm: bool = False,
+        se_reduction: int = 16,
+        ppm_bins: tuple = (1, 2, 3, 6),
     ):
         """
         Initialize U-Net.
@@ -90,6 +96,10 @@ class UNet(nn.Module):
             proximity_max: If > 0, bound output to [0, proximity_max] (default: 0 = no bound)
             output_activation: "clamp" | "sigmoid" | "sigmoid_steep". clamp = no saturation; sigmoid_steep = larger gradients near 0/20.
             sigmoid_temperature: For sigmoid_steep, scale raw logits (default 0.3 = steeper).
+            use_se: Channel attention on the bottleneck input.
+            use_ppm: Pyramid pooling on the bottleneck input, before squeeze-and-excitation.
+            se_reduction: Reduction ratio for squeeze-and-excitation.
+            ppm_bins: Pool sizes for pyramid pooling.
         """
         super().__init__()
         self.proximity_max = proximity_max
@@ -104,8 +114,12 @@ class UNet(nn.Module):
 
         self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
 
+        deep_channels = base_channels * 8
+        self.ppm = PyramidPoolingModule(deep_channels, tuple(ppm_bins)) if use_ppm else None
+        self.se = SELayer(deep_channels, se_reduction) if use_se else None
+
         # Bottleneck
-        self.bottleneck = DoubleConv(base_channels * 8, base_channels * 16)
+        self.bottleneck = DoubleConv(deep_channels, base_channels * 16)
 
         # Decoder (expanding path) - add dropout for regularization
         self.up4 = UpsampleConv(base_channels * 16, base_channels * 8)
@@ -131,8 +145,12 @@ class UNet(nn.Module):
         enc3 = self.enc3(self.pool(enc2))
         enc4 = self.enc4(self.pool(enc3))
 
-        # Bottleneck
-        bottleneck = self.bottleneck(self.pool(enc4))
+        bottleneck_input = self.pool(enc4)
+        if self.ppm is not None:
+            bottleneck_input = self.ppm(bottleneck_input)
+        if self.se is not None:
+            bottleneck_input = self.se(bottleneck_input)
+        bottleneck = self.bottleneck(bottleneck_input)
 
         # Decoder with skip connections
         dec4 = self.up4(bottleneck)

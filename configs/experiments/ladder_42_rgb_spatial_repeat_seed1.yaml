@@ -1,0 +1,83 @@
+# Ladder 42 — repeat of ladder_39 with training.seed 1. Measures the repeat spread of the
+# recipe on the clean split (needed before any single-run comparison can be read) and gives
+# an ensemble member (#29).
+experiment_name: "ladder_42_rgb_spatial_repeat_seed1"
+run_intention: "repeat of 39, seed 1; repeat spread + ensemble member"
+mode: "production"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+    bands: 3
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: false
+  slope_stripes:
+    enabled: false
+  surface_roughness_5:
+    enabled: false
+  surface_roughness_11:
+    enabled: false
+  surface_roughness_21:
+    enabled: false
+  slope_magnitude_dem:
+    enabled: false
+  slope_aspect_sin:
+    enabled: false
+  slope_aspect_cos:
+    enabled: false
+  illumination_flag:
+    enabled: false
+  illumination_is_sun:
+    enabled: false
+  illumination_is_shadow:
+    enabled: false
+  illumination_is_mixed:
+    enabled: false
+
+model:
+  architecture: "unet"
+  base_channels: 64
+  dropout: 0.2
+  use_se: false
+  use_ppm: false
+
+training:
+  seed: 1
+  loss_function: "bce"
+  learning_rate: 0.000025
+  batch_size: 4
+  num_epochs: 100
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler: "ReduceLROnPlateau"
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.001
+  # Ceiling off. On the leaky split val loss tracked train loss; on a clean split one
+  # false-positive spike (epoch 7: val 0.78 vs train 0.31) fired the 40% ceiling before
+  # the model had learned. Patience 20 on the composite score bounds the run instead.
+  max_overfit_gap_ratio: 0
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 1.0
+  dataloader_num_workers: 0
+  illumination_filter: "all"
+  augmentation: false
+  background_ratio: 0.0
+  split_strategy: "spatial_blocks"   # "random" = legacy shuffle (ladder_01..38)
+  spatial_split:
+    block_tiles: 6
+    random_seed: 42
+    n_candidates: 2000

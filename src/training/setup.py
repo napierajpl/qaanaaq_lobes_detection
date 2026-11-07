@@ -20,6 +20,11 @@ from src.training.dataloader import (
 )
 from src.training.layer_registry import LayerRegistry
 from src.training.loss_factory import create_criterion
+from src.training.spatial_split import (
+    SpatialSplitConfig,
+    create_spatial_splits,
+    load_pixel_bounds,
+)
 from src.training.training_config import (
     ResolvedTrainingPaths,
     validate_data_splits,
@@ -87,6 +92,48 @@ class TrainingComponents:
     architecture: str
 
 
+def _random_splits(tiles: List[dict], data_config: dict) -> Tuple[List[dict], List[dict], List[dict], dict]:
+    train, val, test = create_data_splits(
+        tiles,
+        train_split=data_config["train_split"],
+        val_split=data_config["val_split"],
+        test_split=data_config["test_split"],
+    )
+    report = {"strategy": "random", "sizes": {"train": len(train), "val": len(val), "test": len(test)}}
+    return train, val, test, report
+
+
+def _spatial_splits(
+    tiles: List[dict], data_config: dict, registry_path: Path,
+) -> Tuple[List[dict], List[dict], List[dict], dict]:
+    options = dict(data_config.get("spatial_split") or {})
+    split_config = SpatialSplitConfig(
+        train_fraction=data_config["train_split"],
+        val_fraction=data_config["val_split"],
+        test_fraction=data_config["test_split"],
+        **options,
+    )
+    bounds, stride = load_pixel_bounds(registry_path)
+    return create_spatial_splits(tiles, bounds, stride, split_config)
+
+
+_SPLIT_STRATEGIES = {"random": _random_splits, "spatial_blocks": _spatial_splits}
+
+
+def split_tiles(
+    tiles: List[dict], data_config: dict, registry_path: Path,
+) -> Tuple[List[dict], List[dict], List[dict], dict]:
+    strategy = data_config.get("split_strategy", "random")
+    if strategy not in _SPLIT_STRATEGIES:
+        raise ValueError(
+            f"Unknown data.split_strategy '{strategy}'. Choose one of {sorted(_SPLIT_STRATEGIES)}."
+        )
+    validate_data_splits(data_config["train_split"], data_config["val_split"], data_config["test_split"])
+    if strategy == "random":
+        return _random_splits(tiles, data_config)
+    return _spatial_splits(tiles, data_config, registry_path)
+
+
 def prepare_tiles_and_splits(
     config: dict,
     resolved: ResolvedTrainingPaths,
@@ -118,17 +165,12 @@ def prepare_tiles_and_splits(
     else:
         logger.info(f"Total tiles: {len(all_tiles)}")
 
-    train_split = config["data"]["train_split"]
-    val_split = config["data"]["val_split"]
-    test_split = config["data"]["test_split"]
-    validate_data_splits(train_split, val_split, test_split)
-    train_tiles, val_tiles, test_tiles = create_data_splits(
-        all_tiles,
-        train_split=train_split,
-        val_split=val_split,
-        test_split=test_split,
+    registry_path = resolved.filtered_tiles_path.parent / "tile_registry.json"
+    train_tiles, val_tiles, test_tiles, split_report = split_tiles(
+        all_tiles, config["data"], registry_path,
     )
     logger.info(f"Train: {len(train_tiles)}, Val: {len(val_tiles)}, Test: {len(test_tiles)}")
+    logger.info("Split report: %s", split_report)
 
     use_bg_aug = config["data"].get("use_background_and_augmentation", False)
     extended_path = resolved.filtered_tiles_path.parent / "extended_training_tiles.json"
@@ -233,7 +275,7 @@ def build_model_and_training_components(
 
     architecture = config["model"].get("architecture", "unet")
     logger.info(f"Architecture: {architecture}")
-    if architecture == "satlaspretrain_unet":
+    if architecture in ("satlaspretrain_unet", "smp_unet"):
         enc_cfg = config["model"].get("encoder", {})
         logger.info(
             f"Encoder: {enc_cfg.get('name', 'unknown')} "

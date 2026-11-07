@@ -1,8 +1,8 @@
-# Ladder 29 — branch from ladder_03.
-# One change: plain U-Net base channels 64 to 128.
-# U-Net depth is fixed in code, so width is the capacity knob.
+# Plain U-Net width 128 on RGB, no augmentation.
+# Parent is the saved stage 2 RGB U-Net (val IoU 0.337, learning rate 2.5e-5, no augmentation).
+# The filename is unchanged because the running queue already names this file.
 experiment_name: "ladder_29_unet_base128_from_03"
-run_intention: "branch of ladder_03; U-Net base_channels 128"
+run_intention: "RGB; U-Net base_channels 128; BCE; no aug"
 mode: "production"
 
 target_mode: "binary"
@@ -49,7 +49,7 @@ model:
 
 training:
   loss_function: "bce"
-  learning_rate: 0.0001
+  learning_rate: 0.000025
   batch_size: 4
   num_epochs: 100
   early_stopping_patience: 20
@@ -64,11 +64,14 @@ training:
   max_grad_norm: 1.0
   weight_decay: 0.001
   max_overfit_gap_ratio: 0.40
+  # Stage 2 was already at val IoU 0.276 by epoch 19. A run still under 0.05 here is not learning lobes.
+  no_learning_stop_epoch: 30
+  no_learning_min_iou: 0.05
 
 data:
   tile_size: 512
   train_subsample_ratio: 1.0
   dataloader_num_workers: 0
   illumination_filter: "all"
-  augmentation: true
+  augmentation: false
   background_ratio: 0.0

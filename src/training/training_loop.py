@@ -249,6 +249,21 @@ def overfit_gap_stop_reason(
     )
 
 
+def no_learning_stop_reason(
+    best_val_iou: float,
+    epoch: int,
+    stop_epoch: Optional[int],
+    min_iou: Optional[float],
+) -> Optional[str]:
+    if stop_epoch is None or min_iou is None or epoch < stop_epoch:
+        return None
+    if best_val_iou >= min_iou:
+        return None
+    return (
+        f"no learning: best val IoU {best_val_iou:.3f} < {min_iou:.3f} at epoch {epoch}"
+    )
+
+
 def _track_best_tiles(tracker: _EpochTracker, val_result: ValidationResult) -> None:
     if val_result.best_tile is not None:
         tile_info, tile_loss = val_result.best_tile
@@ -287,32 +302,45 @@ def _save_best_model_and_viz(
     tracker.best_val_loss = val_metrics["val_loss"]
     tracker.best_val_mae = val_metrics["val_mae"]
     tracker.best_val_iou = val_metrics.get("val_iou", 0.0)
+    # The checkpoint is written on every new best: a throttle here loses the final best epoch
+    # whenever it lands within the throttle window of the previous save (seen on ladder_40).
+    # Only the slow figure logging is throttled.
+    _write_best_checkpoint(tracker, model, optimizer, lr_scheduler, val_metrics, epoch, cfg)
     now = time.time()
-    may_save = tracker.last_time_saved is None or (now - tracker.last_time_saved) >= SAVE_THROTTLE_SECONDS
-    if may_save:
-        loop_state = _build_training_loop_state(tracker, epoch)
-        save_training_checkpoint(
-            cfg.best_model_path, model, optimizer, epoch, val_metrics,
-            lr_scheduler=lr_scheduler, training_loop_state=loop_state,
-        )
-        if cfg.models_dir is not None and cfg.run_name:
-            try:
-                backup_named_best_checkpoint(cfg.best_model_path, cfg.models_dir, cfg.run_name)
-            except OSError:
-                logger.warning("Failed named checkpoint backup", exc_info=True)
-        logger.info(
-            "New best model saved! val_loss: %.4f | val_mae: %.4f | val_iou: %.4f",
-            tracker.best_val_loss, tracker.best_val_mae, tracker.best_val_iou,
-        )
+    may_draw = tracker.last_time_saved is None or (now - tracker.last_time_saved) >= SAVE_THROTTLE_SECONDS
+    if may_draw:
         if trial is None:
             _log_best_tile_figures(tracker, model, cfg, plt, mlflow)
         tracker.last_time_saved = time.time()
     label = "selection" if cfg.early_stopping_score == "composite" else "val_loss"
     logger.info(
-        "BEST epoch=%s %s=%.6f (prev=%.6f) val_loss=%.6f val_mae=%.6f val_iou=%.6f%s",
+        "BEST epoch=%s %s=%.6f (prev=%.6f) val_loss=%.6f val_mae=%.6f val_iou=%.6f (saved%s)",
         epoch, label, selection_score, prev_sel, tracker.best_val_loss, tracker.best_val_mae,
         tracker.best_val_iou,
-        " (saved)" if may_save else " (not saved, throttle)",
+        ", figures" if may_draw else "",
+    )
+
+
+def _write_best_checkpoint(
+    tracker: _EpochTracker,
+    model: nn.Module, optimizer: torch.optim.Optimizer,
+    lr_scheduler: Optional[Any],
+    val_metrics: dict, epoch: int,
+    cfg: TrainingLoopConfig,
+) -> None:
+    loop_state = _build_training_loop_state(tracker, epoch)
+    save_training_checkpoint(
+        cfg.best_model_path, model, optimizer, epoch, val_metrics,
+        lr_scheduler=lr_scheduler, training_loop_state=loop_state,
+    )
+    if cfg.models_dir is not None and cfg.run_name:
+        try:
+            backup_named_best_checkpoint(cfg.best_model_path, cfg.models_dir, cfg.run_name)
+        except OSError:
+            logger.warning("Failed named checkpoint backup", exc_info=True)
+    logger.info(
+        "New best model saved! val_loss: %.4f | val_mae: %.4f | val_iou: %.4f",
+        tracker.best_val_loss, tracker.best_val_mae, tracker.best_val_iou,
     )
 
 
@@ -530,6 +558,8 @@ def run_training_loop(
     unfreeze_after_epoch = config["model"].get("encoder", {}).get("unfreeze_after_epoch", 0)
     change_lr_at_unfreeze_ratio = config["model"].get("encoder", {}).get("change_lr_at_unfreeze_ratio")
     max_overfit_gap_ratio = config["training"].get("max_overfit_gap_ratio")
+    no_learning_epoch = tr_cfg.get("no_learning_stop_epoch")
+    no_learning_min_iou = tr_cfg.get("no_learning_min_iou")
 
     if resume_state:
         tracker = _EpochTracker.from_resume_state(resume_state)
@@ -599,6 +629,15 @@ def run_training_loop(
                     "OVERFIT STOP: %s. train_loss=%.6f val_loss=%.6f",
                     overfit_reason, train_metrics["train_loss"], val_metrics["val_loss"],
                 )
+                should_stop = True
+        if not should_stop:
+            best_iou = max(tracker.metrics_history["val_iou"], default=0.0)
+            learning_reason = no_learning_stop_reason(
+                best_iou, epoch, no_learning_epoch, no_learning_min_iou,
+            )
+            if learning_reason is not None:
+                tracker.stop_reason = learning_reason
+                logger.info("NO LEARNING STOP: %s", learning_reason)
                 should_stop = True
         if not should_stop and consume_stop_request(cfg.models_dir):
             tracker.stop_reason = "stop file"

@@ -333,14 +333,17 @@ def _apply_lobe_augmentation(
 def _apply_geometric_augmentation(
     features: torch.Tensor,
     target: torch.Tensor,
+    rot90: bool = True,
+    flips: bool = True,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    k = random.randint(0, 3)
-    features = torch.rot90(features, k, dims=[1, 2])
-    target = torch.rot90(target, k, dims=[1, 2])
-    if random.random() > 0.5:
+    if rot90:
+        k = random.randint(0, 3)
+        features = torch.rot90(features, k, dims=[1, 2])
+        target = torch.rot90(target, k, dims=[1, 2])
+    if flips and random.random() > 0.5:
         features = torch.flip(features, dims=[2])
         target = torch.flip(target, dims=[2])
-    if random.random() > 0.5:
+    if flips and random.random() > 0.5:
         features = torch.flip(features, dims=[1])
         target = torch.flip(target, dims=[1])
     return features, target
@@ -389,6 +392,26 @@ def _apply_color_augmentation(
     return features
 
 
+def _apply_random_crop(
+    features: torch.Tensor,
+    target: torch.Tensor,
+    crop_px: int,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Translation-only augmentation: a random crop_px window, same for features and target.
+
+    Unlike flips and rotations this keeps the shading direction, which is a cue for lobe fronts.
+    """
+    height, width = features.shape[1], features.shape[2]
+    if crop_px <= 0 or (crop_px >= height and crop_px >= width):
+        return features, target
+    row = random.randint(0, height - crop_px)
+    col = random.randint(0, width - crop_px)
+    return (
+        features[:, row:row + crop_px, col:col + crop_px],
+        target[:, row:row + crop_px, col:col + crop_px],
+    )
+
+
 def _apply_train_augmentation(
     features: torch.Tensor,
     target: torch.Tensor,
@@ -396,8 +419,15 @@ def _apply_train_augmentation(
     rgb_range: Optional[Tuple[int, int]] = None,
     illumination: Optional[str] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
+    crop_px = int(augmentation_config.get("random_crop_px", 0))
+    if crop_px:
+        features, target = _apply_random_crop(features, target, crop_px)
     if augmentation_config.get("geometric", True):
-        features, target = _apply_geometric_augmentation(features, target)
+        features, target = _apply_geometric_augmentation(
+            features, target,
+            rot90=bool(augmentation_config.get("geometric_rot90", True)),
+            flips=bool(augmentation_config.get("geometric_flips", True)),
+        )
     if augmentation_config.get("color", True):
         color_kw = _color_params_from_config(augmentation_config, illumination)
         features = _apply_color_augmentation(features, rgb_range=rgb_range, **color_kw)

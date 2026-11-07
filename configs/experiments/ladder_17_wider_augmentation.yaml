@@ -1,7 +1,8 @@
-# Ladder 17 — one change vs ladder_16: wider photometric ranges
-# (exp_26 contrast, brightness, gamma, hue, and noise).
+# Mild photometric augmentation on the plain RGB U-Net. Ranges are half the default deviation that dropped stage 3 to val IoU 0.063.
+# Parent is the saved stage 2 RGB U-Net (val IoU 0.337, learning rate 2.5e-5, no augmentation).
+# The filename is unchanged because the running queue already names this file.
 experiment_name: "ladder_17_wider_augmentation"
-run_intention: "wider photometric augmentation"
+run_intention: "RGB; mild augmentation; plain U-Net; BCE"
 mode: "production"
 
 target_mode: "binary"
@@ -15,23 +16,23 @@ layers:
   slope:
     enabled: false
   segmentation:
-    enabled: true
+    enabled: false
   slope_stripes:
-    enabled: true
+    enabled: false
   surface_roughness_5:
-    enabled: true
+    enabled: false
   surface_roughness_11:
-    enabled: true
+    enabled: false
   surface_roughness_21:
-    enabled: true
+    enabled: false
   slope_magnitude_dem:
-    enabled: true
+    enabled: false
   slope_aspect_sin:
-    enabled: true
+    enabled: false
   slope_aspect_cos:
-    enabled: true
+    enabled: false
   illumination_flag:
-    enabled: true
+    enabled: false
   illumination_is_sun:
     enabled: false
   illumination_is_shadow:
@@ -40,21 +41,16 @@ layers:
     enabled: false
 
 model:
-  architecture: "satlaspretrain_unet"
+  architecture: "unet"
+  base_channels: 64
+  dropout: 0.2
   use_se: false
   use_ppm: false
-  decoder_dropout: 0.2
-  encoder:
-    name: "resnet50"
-    pretrained: true
-    freeze_encoder: true
-    unfreeze_after_epoch: 10
 
 training:
   loss_function: "bce"
-  bce_pos_weight: 5.0
-  learning_rate: 0.000015
-  batch_size: 12
+  learning_rate: 0.000025
+  batch_size: 4
   num_epochs: 100
   early_stopping_patience: 20
   early_stopping_min_delta: 0
@@ -68,6 +64,9 @@ training:
   max_grad_norm: 1.0
   weight_decay: 0.001
   max_overfit_gap_ratio: 0.40
+  # Stage 2 was already at val IoU 0.276 by epoch 19. A run still under 0.05 here is not learning lobes.
+  no_learning_stop_epoch: 30
+  no_learning_min_iou: 0.05
 
 data:
   tile_size: 512
@@ -75,18 +74,15 @@ data:
   dataloader_num_workers: 0
   illumination_filter: "all"
   augmentation: true
-  background_ratio: 0.5
+  background_ratio: 0.0
   augmentation_config:
     geometric: true
     color: true
     gamma: true
     hue: true
-    contrast_range: [0.55, 1.45]
-    saturation_range: [0.55, 1.45]
-    brightness_range: [-0.25, 0.25]
-    gamma_range: [0.68, 1.32]
-    hue_range: [-0.08, 0.08]
-    noise_std: 0.06
-  sampler:
-    type: weighted_illumination
-    replacement: true
+    contrast_range: [0.86, 1.14]
+    saturation_range: [0.86, 1.14]
+    brightness_range: [-0.06, 0.06]
+    gamma_range: [0.89, 1.11]
+    hue_range: [-0.02, 0.02]
+    noise_std: 0.015

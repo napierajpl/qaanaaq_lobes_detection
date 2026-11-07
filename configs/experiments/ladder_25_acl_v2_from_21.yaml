@@ -1,9 +1,8 @@
-# Ladder 25 — branch from ladder_21.
-# One change: binary ACL (soft Dice + focal BCE).
-# exp_27 used legacy acl, which does not match binary targets.
-# This stage uses acl_v2.
+# Binary ACL v2 on the plain RGB U-Net.
+# Parent is the saved stage 2 RGB U-Net (val IoU 0.337, learning rate 2.5e-5, no augmentation).
+# The filename is unchanged because the running queue already names this file.
 experiment_name: "ladder_25_acl_v2_from_21"
-run_intention: "branch of ladder_21; binary ACL v2"
+run_intention: "RGB; acl_v2; plain U-Net; no aug"
 mode: "production"
 
 target_mode: "binary"
@@ -17,23 +16,23 @@ layers:
   slope:
     enabled: false
   segmentation:
-    enabled: true
+    enabled: false
   slope_stripes:
-    enabled: true
+    enabled: false
   surface_roughness_5:
-    enabled: true
+    enabled: false
   surface_roughness_11:
-    enabled: true
+    enabled: false
   surface_roughness_21:
-    enabled: true
+    enabled: false
   slope_magnitude_dem:
-    enabled: true
+    enabled: false
   slope_aspect_sin:
-    enabled: true
+    enabled: false
   slope_aspect_cos:
-    enabled: true
+    enabled: false
   illumination_flag:
-    enabled: true
+    enabled: false
   illumination_is_sun:
     enabled: false
   illumination_is_shadow:
@@ -42,24 +41,19 @@ layers:
     enabled: false
 
 model:
-  architecture: "satlaspretrain_unet"
-  use_se: true
-  use_ppm: true
-  decoder_dropout: 0.3
-  encoder:
-    name: "resnet50"
-    pretrained: true
-    freeze_encoder: true
-    unfreeze_after_epoch: 10
+  architecture: "unet"
+  base_channels: 64
+  dropout: 0.2
+  use_se: false
+  use_ppm: false
 
 training:
   loss_function: "acl_v2"
-  bce_pos_weight: 5.0
   acl_lambda: 0.5
   focal_alpha: 0.75
   focal_gamma: 2.0
-  learning_rate: 0.000015
-  batch_size: 12
+  learning_rate: 0.000025
+  batch_size: 4
   num_epochs: 100
   early_stopping_patience: 20
   early_stopping_min_delta: 0
@@ -73,33 +67,14 @@ training:
   max_grad_norm: 1.0
   weight_decay: 0.001
   max_overfit_gap_ratio: 0.40
+  # Stage 2 was already at val IoU 0.276 by epoch 19. A run still under 0.05 here is not learning lobes.
+  no_learning_stop_epoch: 30
+  no_learning_min_iou: 0.05
 
 data:
   tile_size: 512
   train_subsample_ratio: 1.0
   dataloader_num_workers: 0
   illumination_filter: "all"
-  augmentation: true
-  background_ratio: 0.5
-  augmentation_config:
-    geometric: true
-    color: true
-    gamma: true
-    hue: true
-    contrast_range: [0.55, 1.45]
-    saturation_range: [0.55, 1.45]
-    brightness_range: [-0.25, 0.25]
-    gamma_range: [0.68, 1.32]
-    hue_range: [-0.08, 0.08]
-    noise_std: 0.06
-    rgb_dropout_prob: 0.0
-    per_illumination_overrides:
-      shadow:
-        contrast_range: [0.75, 1.30]
-        brightness_range: [-0.15, 0.15]
-        gamma_range: [0.80, 1.25]
-        noise_std: 0.20
-        rgb_dropout_prob: 0.20
-  sampler:
-    type: weighted_illumination
-    replacement: true
+  augmentation: false
+  background_ratio: 0.0

@@ -10,6 +10,32 @@ from src.models.architectures import UNet
 logger = logging.getLogger(__name__)
 
 
+def _create_smp_unet(config: Dict[str, Any]) -> nn.Module:
+    import segmentation_models_pytorch as smp
+
+    from src.models.smp_unet import SmpUNet
+
+    encoder_config = config.get("encoder", {})
+    encoder_name = encoder_config.get("name", "resnet34")
+    if encoder_name not in smp.encoders.get_encoder_names():
+        raise ValueError(f"Unknown smp encoder name: {encoder_name}")
+    logger.info(
+        "Creating smp U-Net (encoder=%s, pretrained=%s, frozen=%s)",
+        encoder_name, encoder_config.get("pretrained", True), encoder_config.get("freeze_encoder", False),
+    )
+    return SmpUNet(
+        in_channels=config.get("in_channels", 5),
+        out_channels=config.get("out_channels", 1),
+        encoder_name=encoder_name,
+        pretrained=bool(encoder_config.get("pretrained", True)),
+        freeze_encoder=bool(encoder_config.get("freeze_encoder", False)),
+        decoder_dropout=float(config.get("decoder_dropout", 0.0)),
+        proximity_max=float(config.get("proximity_max", 20)),
+        output_activation=config.get("output_activation", "clamp"),
+        sigmoid_temperature=float(config.get("sigmoid_temperature", 0.3)),
+    )
+
+
 def create_model(config: Dict[str, Any]) -> nn.Module:
     """
     Create model based on configuration.
@@ -26,14 +52,21 @@ def create_model(config: Dict[str, Any]) -> nn.Module:
     architecture = config.get("architecture", "unet").lower()
 
     # Validate architecture
-    if architecture not in ["unet", "satlaspretrain_unet"]:
+    if architecture not in ["unet", "satlaspretrain_unet", "smp_unet"]:
         raise ValueError(
             f"Unknown architecture: {architecture}. "
-            f"Supported: 'unet', 'satlaspretrain_unet'"
+            f"Supported: 'unet', 'satlaspretrain_unet', 'smp_unet'"
         )
 
+    if architecture == "smp_unet":
+        return _create_smp_unet(config)
+
     if architecture == "unet":
-        logger.info("Creating baseline UNet architecture")
+        logger.info(
+            "Creating baseline UNet architecture (use_se=%s, use_ppm=%s)",
+            bool(config.get("use_se", False)),
+            bool(config.get("use_ppm", False)),
+        )
         return UNet(
             in_channels=config.get("in_channels", 5),
             out_channels=config.get("out_channels", 1),
@@ -42,6 +75,10 @@ def create_model(config: Dict[str, Any]) -> nn.Module:
             proximity_max=float(config.get("proximity_max", 20)),
             output_activation=config.get("output_activation", "clamp"),
             sigmoid_temperature=float(config.get("sigmoid_temperature", 0.3)),
+            use_se=bool(config.get("use_se", False)),
+            use_ppm=bool(config.get("use_ppm", False)),
+            se_reduction=int(config.get("se_reduction", 16)),
+            ppm_bins=tuple(config.get("ppm_bins", (1, 2, 3, 6))),
         )
     elif architecture == "satlaspretrain_unet":
         logger.info("Creating SatlasPretrain U-Net architecture")

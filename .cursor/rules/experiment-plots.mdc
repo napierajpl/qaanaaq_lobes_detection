@@ -1,0 +1,16 @@
+---
+description: Link the loss plot whenever a training run is mentioned
+alwaysApply: true
+---
+
+# Experiment plot links
+
+When a training run has started, name it and give a link to its loss plot in the same message. Do this for a run that just finished and for a run that is still going.
+
+Use the live MLflow file:
+
+`mlruns/<experiment_id>/<run_id>/artifacts/plots/loss.png`
+
+A diary copy under `personal/docs/daily_diary/plots/` can be linked as well. The MLflow path is the one that updates while the run is in progress.
+
+If the plot file does not exist yet, say so and give the path where it will be written.

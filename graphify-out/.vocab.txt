@@ -1,6 +1,7 @@
 abc
 ablation
 above
+absent
 absolute
 achieve
 acl
@@ -12,6 +13,7 @@ adapter
 adaptive
 adapts
 add
+added
 adds
 affects
 affine
@@ -118,6 +120,7 @@ callable
 calls
 can
 candidates
+cause
 cell
 center
 cfg
@@ -176,6 +179,7 @@ conftest
 consistent
 constants
 construction
+consume
 containing
 contains
 content
@@ -365,6 +369,7 @@ fingerprint
 finished
 finishes
 finite
+fires
 first
 flag
 flat
@@ -412,9 +417,13 @@ gradients
 grain
 gray
 grayscale
+green
 grid
 gully
 half
+halt
+halts
+hand
 handle
 handled
 handles
@@ -461,6 +470,7 @@ including
 increases
 independent
 index
+indices
 inf
 infer
 inflated
@@ -473,6 +483,7 @@ input
 inputs
 inside
 inspection
+instead
 insufficient
 int
 intensity
@@ -496,6 +507,7 @@ keeps
 key
 keys
 label
+labelled
 labels
 lambda
 last
@@ -515,6 +527,7 @@ lin
 line
 lines
 list
+listed
 lists
 load
 loader
@@ -543,6 +556,7 @@ manifest
 map
 maps
 margin
+mark
 markdown
 mask
 masks
@@ -566,6 +580,7 @@ min
 minimal
 minimum
 minutes
+mismatch
 mismatched
 mismatches
 missing
@@ -573,6 +588,7 @@ mixed
 mlflow
 mode
 model
+models
 modify
 module
 mosaic
@@ -580,6 +596,7 @@ most
 move
 mtime
 multi
+multiband
 multiple
 must
 mutate
@@ -674,6 +691,7 @@ pass
 passes
 path
 paths
+patience
 patterns
 penalty
 per
@@ -767,10 +785,12 @@ rasters
 rate
 ratios
 raw
+reached
 read
 reader
 reading
 ready
+reason
 recalculate
 recent
 record
@@ -787,13 +807,16 @@ registered
 registry
 regr
 regression
+rejects
 rel
 relative
+removed
 render
 replaces
 representative
 reproducible
 reproject
+request
 required
 requires
 res
@@ -854,8 +877,10 @@ seed
 seeds
 segment
 segmentation
+select
 selection
 semantic
+sentinel
 seppm
 sequence
 serialization
@@ -883,6 +908,7 @@ single
 six
 size
 sizes
+skip
 skipped
 skips
 slice
@@ -933,6 +959,7 @@ stitch
 stone
 stop
 stopping
+stored
 str
 strategies
 strength
@@ -955,6 +982,7 @@ supported
 supports
 surface
 sweep
+swin
 synthetic
 table
 tables
@@ -969,6 +997,7 @@ tensor
 test
 testing
 tests
+text
 texture
 than
 that
@@ -1036,6 +1065,8 @@ union
 unit
 unknown
 unset
+until
+unweighted
 update
 updated
 upsample
