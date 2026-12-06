@@ -29,6 +29,21 @@ def test_mean_ensemble_averages_member_probabilities():
         MeanEnsemble([])
 
 
+def test_restrict_to_tile_ids_keeps_order_and_only_listed_tiles():
+    from src.evaluation.checkpoint_eval import restrict_to_tile_ids
+
+    tiles = [{"tile_id": "tile_0001"}, {"tile_id": "tile_0002"}, {"tile_id": "tile_0003"}]
+    kept = restrict_to_tile_ids(tiles, {"tile_0003", "tile_0001", "tile_9999"})
+    assert [t["tile_id"] for t in kept] == ["tile_0001", "tile_0003"]
+
+
+def test_restrict_to_tile_ids_fails_when_nothing_matches():
+    from src.evaluation.checkpoint_eval import restrict_to_tile_ids
+
+    with pytest.raises(ValueError, match="None of the"):
+        restrict_to_tile_ids([{"tile_id": "tile_0001"}], {"tile_0002"})
+
+
 def test_iou_counts_pool_and_average_differently():
     counts = IoUCounts()
     counts.add(np.array([[1, 1, 0, 0]], bool), np.array([[1, 0, 0, 0]], bool))
@@ -87,3 +102,14 @@ def test_evaluate_tiles_groups_by_illumination_and_matches_perfect_predictions()
     assert set(sink) == {"a", "b"}
     table = format_group_table(groups)
     assert "P@0.4m" in table and "shadow" in table
+
+
+def test_format_group_table_labels_tolerances_in_metres_for_the_given_pixel_size():
+    tiles = [{"tile_id": "a", "illumination": "sun"}]
+    dataset = _ProximityDataset([_proximity_line(40)])
+    groups = evaluate_tiles(
+        _Identity(), dataset, tiles, torch.device("cpu"),
+        EvalOptions(threshold=0.05, tolerances_px=(3, 5, 8)),
+    )
+    table = format_group_table(groups, px_per_m=2.5)
+    assert "P@1.2m" in table and "R@2m" in table and "F1@3.2m" in table

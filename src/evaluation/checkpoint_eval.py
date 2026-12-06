@@ -1,7 +1,7 @@
 """Run a binary checkpoint over a tile list and collect IoU and line-tolerance metrics."""
 
 from dataclasses import dataclass, field
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import torch
@@ -104,6 +104,13 @@ def predict_tiles(
 
 
 TilePrediction = Tuple[dict, np.ndarray, np.ndarray]
+
+
+def restrict_to_tile_ids(tiles: Sequence[dict], tile_ids: Set[str]) -> List[dict]:
+    kept = [t for t in tiles if t["tile_id"] in tile_ids]
+    if not kept:
+        raise ValueError(f"None of the {len(tile_ids)} requested tile ids are in the {len(tiles)} evaluated tiles.")
+    return kept
 
 
 def collect_predictions(

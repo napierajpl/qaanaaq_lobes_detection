@@ -1,0 +1,109 @@
+# Ladder 62 — repeat of ladder_61 with training.seed 1. stage 46 recipe (colour-only augmentation, spatial split, labels v2) on a
+# 0.4 m/px retile (backlog #33). Inputs: data/processed/raster/qaanaaq_rgb_0_4m.tif (2x2
+# average of the 0.2 m RGB) and targets rasterised on the 0.4 m grid with a 10 px proximity
+# band (= 4 m each side, the same 8 m ground band as 20 px at 0.2 m; core stays 20).
+# Tiles: data/processed/tiles/train_512_gsd0p4/ — 512 px = 205 m on the ground (0.2 m: 102 m),
+# 2142 grid tiles, 405 with labels (0.2 m v2 set: 1120). Same U-Net, so its receptive field
+# doubles in metres at the same compute. Hypothesis: more context suppresses lobe-sized false
+# positives; cost: half the texture and ~2.8x fewer training tiles.
+# Spatial split: block_tiles 3 (stride 358 px = 143 m, so a 3x3 block is ~430 m like the
+# 6x6 block at 0.2 m), seed 42, 2000 candidates -> splits/spatial_blocks_b3_s42.json.
+# Hold-out areas differ from the 0.2 m splits; compare with that caveat.
+experiment_name: "ladder_62_colour_gsd0p4_seed1"
+run_intention: "colour only, labels v2, 0.4 m/px retile, seed 1"
+mode: "production"
+
+paths:
+  production_512:
+    filtered_tiles: "data/processed/tiles/train_512_gsd0p4/filtered_tiles.json"
+    targets_dir: "data/processed/tiles/train_512_gsd0p4/targets"
+    layer_dirs:
+      rgb: "data/processed/tiles/train_512_gsd0p4/rgb"
+
+target_mode: "binary"
+
+layers:
+  rgb:
+    enabled: true
+    bands: 3
+  dem:
+    enabled: false
+  slope:
+    enabled: false
+  segmentation:
+    enabled: false
+  slope_stripes:
+    enabled: false
+  surface_roughness_5:
+    enabled: false
+  surface_roughness_11:
+    enabled: false
+  surface_roughness_21:
+    enabled: false
+  slope_magnitude_dem:
+    enabled: false
+  slope_aspect_sin:
+    enabled: false
+  slope_aspect_cos:
+    enabled: false
+  illumination_flag:
+    enabled: false
+  illumination_is_sun:
+    enabled: false
+  illumination_is_shadow:
+    enabled: false
+  illumination_is_mixed:
+    enabled: false
+
+model:
+  architecture: "unet"
+  base_channels: 64
+  dropout: 0.2
+  use_se: false
+  use_ppm: false
+
+training:
+  loss_function: "bce"
+  seed: 1
+  learning_rate: 0.000025
+  batch_size: 4
+  num_epochs: 100
+  early_stopping_patience: 20
+  early_stopping_min_delta: 0
+  early_stopping_score: "composite"
+  early_stopping_composite_loss_weight: 1.0
+  early_stopping_composite_iou_weight: 1.0
+  lr_scheduler: "ReduceLROnPlateau"
+  lr_scheduler_patience: 6
+  lr_scheduler_factor: 0.5
+  lr_scheduler_min_lr: 0.0000001
+  max_grad_norm: 1.0
+  weight_decay: 0.001
+  # Ceiling off. On the leaky split val loss tracked train loss; on a clean split one
+  # false-positive spike (epoch 7: val 0.78 vs train 0.31) fired the 40% ceiling before
+  # the model had learned. Patience 20 on the composite score bounds the run instead.
+  max_overfit_gap_ratio: 0
+
+data:
+  tile_size: 512
+  train_subsample_ratio: 1.0
+  dataloader_num_workers: 0
+  illumination_filter: "all"
+  augmentation: true
+  augmentation_config:
+    geometric: false
+    color: true
+    gamma: true
+    hue: true
+    contrast_range: [0.86, 1.14]
+    saturation_range: [0.86, 1.14]
+    brightness_range: [-0.06, 0.06]
+    gamma_range: [0.89, 1.11]
+    hue_range: [-0.02, 0.02]
+    noise_std: 0.015
+  background_ratio: 0.0
+  split_strategy: "spatial_blocks"   # "random" = legacy shuffle (ladder_01..38)
+  spatial_split:
+    block_tiles: 3   # 3 x 143 m = 430 m blocks, same ground size as block_tiles 6 at 0.2 m
+    random_seed: 42
+    n_candidates: 2000

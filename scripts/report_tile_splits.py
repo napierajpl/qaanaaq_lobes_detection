@@ -9,7 +9,7 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from src.training.dataloader import load_filtered_tiles
 from src.training.setup import split_tiles
@@ -30,7 +30,9 @@ def holdout_overlap(train: List[dict], holdout: List[dict], bounds: Dict[str, Pi
     return {"holdout_tiles": len(holdout), "overlapping_a_train_tile": overlapping}
 
 
-def _split_file_name(report: dict) -> str:
+def split_file_name(report: dict, split_name: Optional[str]) -> str:
+    if split_name:
+        return f"{split_name}.json"
     if report["strategy"] == "random":
         return "random.json"
     return f"spatial_blocks_b{report['block_tiles']}_s{report['random_seed']}.json"
@@ -41,10 +43,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="Experiment YAML")
     parser.add_argument("--mode", default="production", choices=("production", "dev"))
+    parser.add_argument("--filtered-tiles", type=Path, default=None,
+                        help="Tile list JSON overriding the one from the config paths")
+    parser.add_argument("--split-name", default=None,
+                        help="Output file stem under <tiles dir>/splits (default: from strategy settings)")
     args = parser.parse_args()
 
     config = load_experiment_config(project_root, resolve_path(args.config, project_root))
-    resolved = resolve_training_paths(config, args.mode, project_root, None)
+    resolved = resolve_training_paths(config, args.mode, project_root, args.filtered_tiles)
     tiles_dir = resolved.filtered_tiles_path.parent
     registry_path = tiles_dir / "tile_registry.json"
 
@@ -59,7 +65,7 @@ def main() -> None:
 
     out_dir = tiles_dir / "splits"
     out_dir.mkdir(exist_ok=True)
-    out_path = out_dir / _split_file_name(report)
+    out_path = out_dir / split_file_name(report, args.split_name)
     payload = {
         "report": report,
         "tile_ids": {
