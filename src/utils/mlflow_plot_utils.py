@@ -43,7 +43,7 @@ def build_config_summary(params_dir: Path) -> str:
     keys = [
         "model.architecture", "model.dropout", "model.encoder.name", "model.encoder.pretrained",
         "model.encoder.freeze_encoder", "model.encoder.unfreeze_after_epoch", "model.decoder_dropout",
-        "model.output_activation", "training.batch_size", "training.num_epochs", "training.learning_rate",
+        "training.batch_size", "training.num_epochs", "training.learning_rate",
         "training.loss_function", "data.tile_size", "data.train_split",
     ]
     numeric_keys = {"dropout", "decoder_dropout", "batch_size", "num_epochs", "learning_rate", "tile_size", "train_split"}

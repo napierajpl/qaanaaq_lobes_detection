@@ -167,6 +167,3 @@ tile_sources:
 
 tiling:
   overlap: 0.3
-
-filtering:
-  lobe_threshold: 5.0

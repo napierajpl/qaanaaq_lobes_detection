@@ -3,7 +3,7 @@ Training utilities.
 """
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional, List, Tuple
 
@@ -13,12 +13,27 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.evaluation.metrics import compute_mae, compute_rmse, compute_iou, compute_iou_per_sample
+from src.evaluation.metrics import (
+    compute_iou,
+    compute_iou_per_sample,
+    compute_mae,
+    compute_rmse,
+    intersection_and_union,
+    pooled_iou,
+)
 
 ILLUMINATION_BUCKETS = ("sun", "shadow", "mixed", "ambiguous")
 _ILLUMINATION_UNKNOWN = "unknown"
 
 logger = logging.getLogger(__name__)
+
+
+def _model_output_for_loss(model: nn.Module, features: torch.Tensor):
+    if getattr(model, "deep_supervision", False) and model.training:
+        full, coarser = model.forward_scales(features)
+        return full, (full, coarser)
+    outputs = model(features)
+    return outputs, outputs
 
 
 @dataclass
@@ -68,10 +83,8 @@ def train_one_epoch(
 
         # Forward pass
         optimizer.zero_grad()
-        outputs = model(features)
-
-        # Compute loss
-        loss = criterion(outputs, targets)
+        outputs, loss_input = _model_output_for_loss(model, features)
+        loss = criterion(loss_input, targets)
 
         # Backward pass
         loss.backward()
@@ -107,20 +120,6 @@ def train_one_epoch(
         "train_mae": avg_mae,
         "train_rmse": avg_rmse,
     }
-
-
-def _compute_baseline_mae(val_tile_list: Optional[List[dict]]) -> Tuple[float, int]:
-    baseline_mae_sum = 0.0
-    baseline_tile_count = 0
-    if val_tile_list:
-        for tile_info in val_tile_list:
-            baseline_metrics = tile_info.get("target_stats", {}).get("baseline_metrics", {})
-            if baseline_metrics:
-                baseline_mae = baseline_metrics.get("baseline_mae", {}).get("predict_zero", None)
-                if baseline_mae is not None:
-                    baseline_mae_sum += baseline_mae
-                    baseline_tile_count += 1
-    return baseline_mae_sum, baseline_tile_count
 
 
 def _track_best_tiles(
@@ -226,7 +225,8 @@ def validate(
     total_loss = 0.0
     total_mae = 0.0
     total_rmse = 0.0
-    total_iou = 0.0
+    total_intersection = 0
+    total_union = 0
     num_batches = 0
     batch_losses: List[float] = []
 
@@ -236,7 +236,6 @@ def validate(
     iou_tile_cursor = 0
     per_illum_ious: Dict[str, List[float]] = {}
 
-    baseline_mae_sum, baseline_tile_count = _compute_baseline_mae(val_tile_list)
 
     with torch.no_grad():
         pbar = tqdm(val_loader, desc=f"Epoch {epoch} [Val]")
@@ -271,7 +270,9 @@ def validate(
             total_loss += loss.item()
             total_mae += mae
             total_rmse += rmse
-            total_iou += iou
+            batch_intersection, batch_union = intersection_and_union(outputs, targets, iou_threshold)
+            total_intersection += batch_intersection
+            total_union += batch_union
             num_batches += 1
             if return_batch_losses:
                 batch_losses.append(loss.item())
@@ -289,25 +290,18 @@ def validate(
     avg_loss = total_loss / num_batches
     avg_mae = total_mae / num_batches
     avg_rmse = total_rmse / num_batches
-    avg_iou = total_iou / num_batches
+    val_iou = pooled_iou(total_intersection, total_union)
 
     metrics = {
         "val_loss": avg_loss,
         "val_mae": avg_mae,
         "val_rmse": avg_rmse,
-        "val_iou": avg_iou,
+        "val_iou": val_iou,
         "val_pred_min": float(np.min(all_preds)),
         "val_pred_max": float(np.max(all_preds)),
         "val_pred_mean": float(np.mean(all_preds)),
     }
     _add_per_illumination_metrics(metrics, per_illum_ious)
-
-    if baseline_tile_count > 0:
-        avg_baseline_mae = baseline_mae_sum / baseline_tile_count
-        improvement = avg_baseline_mae - avg_mae
-        metrics["val_baseline_mae"] = avg_baseline_mae
-        metrics["val_improvement_over_baseline"] = improvement
-        metrics["val_better_than_baseline"] = float(avg_mae < avg_baseline_mae)
 
     return ValidationResult(
         metrics=metrics,
@@ -326,9 +320,11 @@ def save_training_checkpoint(
     *,
     lr_scheduler: Optional[Any] = None,
     training_loop_state: Optional[Dict[str, Any]] = None,
+    checkpoint_metadata: Optional[Dict[str, Any]] = None,
 ) -> None:
     """
     Save training checkpoint (model, optimizer, optional scheduler, optional full loop state for resume).
+    checkpoint_metadata (e.g. normalization_stats, layer_names, config) is stored alongside for inference.
     """
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     payload: Dict[str, Any] = {
@@ -337,6 +333,8 @@ def save_training_checkpoint(
         "optimizer_state_dict": optimizer.state_dict(),
         "metrics": metrics,
     }
+    if checkpoint_metadata:
+        payload.update(checkpoint_metadata)
     if lr_scheduler is not None and hasattr(lr_scheduler, "state_dict"):
         payload["lr_scheduler_state_dict"] = lr_scheduler.state_dict()
     if training_loop_state is not None:

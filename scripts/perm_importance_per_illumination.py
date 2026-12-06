@@ -38,7 +38,9 @@ from src.training.setup import (
     create_training_dataloaders,
     prepare_tiles_and_splits,
 )
+from src.training.setup import BINARY_IOU_THRESHOLD
 from src.training.trainer import validate
+from src.inference.checkpoint_loader import bind_checkpoint_normalization, load_checkpoint
 from src.training.training_config import resolve_training_paths, validate_in_channels
 from src.utils.path_utils import get_project_root, resolve_path
 
@@ -85,18 +87,19 @@ def _load_merged_config(project_root: Path, experiment_yaml: Path) -> dict:
     return _deep_merge(base, overrides)
 
 
-def _build_val_loader(config, args, project_root):
+def _build_val_loader(config, args, project_root, checkpoint, checkpoint_path):
     resolved = resolve_training_paths(config, args.mode, project_root, None)
     train_tiles, val_tiles, _, _ = prepare_tiles_and_splits(config, resolved)
+    bind_checkpoint_normalization(config, resolved, checkpoint, checkpoint_path, args.recompute_normalization)
     if args.batch_size is not None:
         config["training"]["batch_size"] = int(args.batch_size)
     _, val_loader = create_training_dataloaders(train_tiles, val_tiles, resolved, config)
     return val_tiles, val_loader, resolved
 
 
-def _build_model(config, in_channels, target_mode, device):
+def _build_model(config, in_channels, device):
     config.setdefault("model", {}).setdefault("encoder", {})["pretrained"] = False
-    return build_model_and_training_components(config, in_channels, target_mode, device)
+    return build_model_and_training_components(config, in_channels, device)
 
 
 # ── channel-shuffle wrapper ─────────────────────────────────────────────
@@ -192,6 +195,9 @@ def _parse_args() -> argparse.Namespace:
         default="data/models/production/best_model_exp22.pt",
     )
     p.add_argument("--mode", type=str, default="production")
+    p.add_argument("--recompute-normalization", action="store_true",
+        help="Rebuild normalization stats from the config train split instead of the checkpoint "
+             "(for checkpoints saved before stats were stored).")
     p.add_argument("--device", type=str, default=None)
     p.add_argument("--batch-size", type=int, default=None)
     p.add_argument(
@@ -230,15 +236,14 @@ def main() -> None:
     logger.info("Checkpoint: %s", ckpt_path)
 
     in_channels = validate_in_channels(config)
-    target_mode = (config.get("target_mode") or "proximity").lower()
 
-    val_tiles, val_loader, resolved = _build_val_loader(config, args, project_root)
+    ckpt = load_checkpoint(ckpt_path, device)
+    val_tiles, val_loader, resolved = _build_val_loader(config, args, project_root, ckpt, ckpt_path)
 
-    components = _build_model(config, in_channels, target_mode, device)
+    components = _build_model(config, in_channels, device)
     model = components.model
-    criterion = create_criterion(config["training"], target_mode=target_mode)
+    criterion = create_criterion(config["training"])
 
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     model.load_state_dict(ckpt["model_state_dict"], strict=True)
     model.eval()
     logger.info("Loaded epoch=%s metrics_at_save=%s",
@@ -246,10 +251,7 @@ def main() -> None:
                 {k: ckpt["metrics"][k] for k in ("val_loss", "val_iou", "val_mae")
                  if k in ckpt.get("metrics", {})})
 
-    iou_threshold = (
-        0.5 if target_mode == "binary"
-        else float(config["training"].get("iou_threshold", 5.0))
-    )
+    iou_threshold = BINARY_IOU_THRESHOLD
 
     labels = _channel_labels(resolved.layer_registry)
     if args.channels:

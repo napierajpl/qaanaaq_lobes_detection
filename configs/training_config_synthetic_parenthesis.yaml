@@ -2,8 +2,8 @@
 # Use as baseline to compare new runs (e.g. segmentation layer, different lr).
 reference_best_val_loss: 0.368
 
-# Target mode: "proximity" (0-20 regression) | "binary" (0/1 lobe vs background)
-# Binary simplifies the task; use with loss bce or dice and iou_threshold 0.5.
+# Target mode: "binary" (0/1 lobe vs background). The proximity regression mode was removed.
+# Binary simplifies the task; use with loss bce or dice.
 target_mode: "binary"
 
 model:
@@ -33,12 +33,6 @@ model:
   use_ppm: true
   # ppm_bins: [1, 2, 3, 6]  # optional; default (1,2,3,6)
   # se_reduction: 16  # optional; default 16
-  # Bound output to target range [0, 20] (proximity maps). Avoids negative predictions.
-  proximity_max: 20  # 0 = no bound
-  # output_activation: "clamp" | "sigmoid" | "sigmoid_steep". clamp = no saturation at 0/20 (default). sigmoid_steep = steeper curve, larger gradients near extremes.
-  output_activation: sigmoid
-  # sigmoid_temperature: 0.3  # for sigmoid_steep only; smaller = steeper
-
 training:
   batch_size: 16
   num_epochs: 11  # Increased from 50 - U-Net typically needs 100+ epochs
@@ -73,16 +67,6 @@ training:
   # Focal Loss parameters (only used if loss_function == "focal" or "acl")
   focal_alpha: 0.75  # Weighting factor (0.75 = more weight on lobes, 0.25 = more on background)
   focal_gamma: 2.0  # Focusing parameter (higher = more focus on hard examples, 2.0 is standard)
-  # IoU threshold for lobe detection
-  # IMPORTANT: How IoU works with proximity maps:
-  #   - Proximity maps have values 0-20: 0=background, 1-19=proximity, 20=lobe center
-  #   - IoU binarizes: pred >= threshold → 1 (lobe area), else 0 (background)
-  #   - With threshold=1.0: any pixel >= 1.0 is considered "lobe area" (includes proximity)
-  #   - IoU = intersection / union of these binary masks
-  #   - If model predicts all values < 1.0, IoU will be 0 (no overlap)
-  #   - Note: Proximity zone expanded to 20px (Jan 22, 2026) for better class balance
-  #   For target_mode "binary" use 0.5 (sigmoid output).
-  iou_threshold: 0.5
   early_stopping_patience: 200
   early_stopping_min_delta: 0.00001
   # Gradient clipping (for stability)

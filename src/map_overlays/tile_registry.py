@@ -206,10 +206,6 @@ class TileRegistry:
                     if "illumination" in tile_info:
                         entry["illumination"] = tile_info["illumination"]
 
-                    # Add baseline metrics if available
-                    if "target_stats" in tile_info and "baseline_metrics" in tile_info["target_stats"]:
-                        entry["baseline_metrics"] = tile_info["target_stats"]["baseline_metrics"]
-
                 self.registry["tiles"][tile_id] = entry
 
         logger.info(f"Migrated {len(self.registry['tiles'])} tiles to registry")
@@ -250,7 +246,7 @@ class TileRegistry:
         Args:
             run_id: MLflow run ID
             tile_metrics: Dictionary mapping tile_id to metrics dict
-                Expected keys: mae, rmse, iou, improvement_over_baseline
+                Expected keys: mae, rmse, iou
         """
         logger.info(f"Updating registry with metrics from run {run_id}")
 
@@ -264,7 +260,6 @@ class TileRegistry:
                     "mae": float(metrics.get("mae", 0.0)),
                     "rmse": float(metrics.get("rmse", 0.0)),
                     "iou": float(metrics.get("iou", 0.0)),
-                    "improvement_over_baseline": float(metrics.get("improvement_over_baseline", 0.0)),
                 }
                 updated_count += 1
 

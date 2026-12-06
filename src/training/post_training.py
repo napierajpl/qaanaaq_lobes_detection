@@ -2,7 +2,7 @@
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 import torch
 
@@ -83,7 +83,6 @@ def run_post_training_visualization(
     device: torch.device,
     tile_size: int,
     iou_threshold: float,
-    target_mode: str,
     binary_threshold: float,
     all_tiles: List[dict],
     path_key: str,
@@ -98,9 +97,7 @@ def run_post_training_visualization(
     loss_plot_options["training_duration_seconds"] = elapsed_seconds
     if result.stop_reason:
         loss_plot_options["stop_reason"] = result.stop_reason
-    figures = create_training_plots(
-        result.metrics_history, result.baseline_mae, loss_plot_options=loss_plot_options
-    )
+    figures = create_training_plots(result.metrics_history, loss_plot_options=loss_plot_options)
     for plot_name, fig in figures.items():
         mlflow.log_figure(fig, f"plots/{plot_name}.png")
         if plot_name == "loss" and loss_plot_path is not None:
@@ -115,7 +112,6 @@ def run_post_training_visualization(
             targets_dir, layer_registry,
             device, tile_size, iou_threshold,
             result.best_tile_loss_so_far,
-            target_mode=target_mode, binary_threshold=binary_threshold,
         )
         mlflow.log_figure(fig, "plots/best_predicted_tile.png")
         if loss_plot_path is not None:
@@ -128,7 +124,6 @@ def run_post_training_visualization(
             targets_dir, layer_registry,
             device, tile_size, iou_threshold,
             result.best_iou_so_far,
-            target_mode=target_mode, binary_threshold=binary_threshold,
             tile_loss=result.best_iou_tile_loss_so_far,
         )
         mlflow.log_figure(fig, "plots/best_iou_tile.png")
@@ -152,7 +147,6 @@ def run_post_training_visualization(
             model, rep_tiles,
             targets_dir, layer_registry, device,
             iou_threshold=iou_threshold, tile_size=tile_size,
-            target_mode=target_mode, binary_threshold=binary_threshold,
         )
         for tid, fig in pred_figures.items():
             mlflow.log_figure(fig, f"prediction_tiles/{tid}.png")
@@ -163,7 +157,6 @@ def run_post_training_visualization(
             model, rep_tiles,
             targets_dir, layer_registry, device,
             iou_threshold=iou_threshold, tile_size=tile_size,
-            target_mode=target_mode, binary_threshold=binary_threshold,
             plot_options=loss_plot_options,
         )
         for tid, fig in channel_figures.items():

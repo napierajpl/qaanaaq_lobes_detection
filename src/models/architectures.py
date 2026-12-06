@@ -1,5 +1,5 @@
 """
-U-Net architectures for semantic segmentation.
+U-Net architectures for binary lobe segmentation. Outputs are sigmoid probabilities.
 """
 
 import torch
@@ -7,20 +7,7 @@ import torch.nn as nn
 
 from src.models.se_ppm import PyramidPoolingModule, SELayer
 
-
-def _bound_proximity(
-    x: torch.Tensor,
-    max_val: float,
-    activation: str,
-    temperature: float,
-) -> torch.Tensor:
-    if activation == "clamp":
-        return x.clamp(0.0, max_val)
-    if activation == "sigmoid":
-        return torch.sigmoid(x) * max_val
-    if activation == "sigmoid_steep":
-        return torch.sigmoid(x / max(temperature, 1e-6)) * max_val
-    return x.clamp(0.0, max_val)
+SUPERVISION_WEIGHTS = (0.4, 0.3, 0.2, 0.1)
 
 
 class UpsampleConv(nn.Module):
@@ -39,14 +26,6 @@ class DoubleConv(nn.Module):
     """Double convolution block: Conv -> BN -> ReLU -> Conv -> BN -> ReLU -> Dropout."""
 
     def __init__(self, in_channels: int, out_channels: int, dropout: float = 0.0):
-        """
-        Initialize DoubleConv block.
-
-        Args:
-            in_channels: Input channels
-            out_channels: Output channels
-            dropout: Dropout probability (default: 0.0 = disabled)
-        """
         super().__init__()
         layers = [
             nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1),
@@ -66,9 +45,7 @@ class DoubleConv(nn.Module):
 
 class UNet(nn.Module):
     """
-    Classic U-Net architecture for semantic segmentation.
-
-    Simple baseline model without pretrained encoder.
+    Classic U-Net for binary segmentation. Simple baseline without a pretrained encoder.
     """
 
     def __init__(
@@ -77,34 +54,34 @@ class UNet(nn.Module):
         out_channels: int = 1,
         base_channels: int = 64,
         dropout: float = 0.2,
-        proximity_max: float = 0,
-        output_activation: str = "clamp",
-        sigmoid_temperature: float = 0.3,
         use_se: bool = False,
         use_ppm: bool = False,
         se_reduction: int = 16,
         ppm_bins: tuple = (1, 2, 3, 6),
+        deep_supervision: bool = False,
+        supervision_weights: tuple = SUPERVISION_WEIGHTS,
     ):
         """
-        Initialize U-Net.
-
         Args:
-            in_channels: Number of input channels (default: 5 for RGB+DEM+Slope)
-            out_channels: Number of output channels (default: 1 for regression)
-            base_channels: Base number of channels (default: 64)
-            dropout: Dropout probability for regularization (default: 0.2)
-            proximity_max: If > 0, bound output to [0, proximity_max] (default: 0 = no bound)
-            output_activation: "clamp" | "sigmoid" | "sigmoid_steep". clamp = no saturation; sigmoid_steep = larger gradients near 0/20.
-            sigmoid_temperature: For sigmoid_steep, scale raw logits (default 0.3 = steeper).
+            in_channels: Number of input channels.
+            out_channels: Number of output channels (1 for binary lobe mask).
+            base_channels: Base number of channels (default: 64).
+            dropout: Dropout probability in the decoder (default: 0.2).
             use_se: Channel attention on the bottleneck input.
             use_ppm: Pyramid pooling on the bottleneck input, before squeeze-and-excitation.
             se_reduction: Reduction ratio for squeeze-and-excitation.
             ppm_bins: Pool sizes for pyramid pooling.
+            deep_supervision: Extra 1x1 heads on decoder stages dec2, dec3, and dec4.
+            supervision_weights: Loss weights for full resolution, then dec2, dec3, dec4.
         """
         super().__init__()
-        self.proximity_max = proximity_max
-        self.output_activation = (output_activation or "clamp").lower()
-        self.sigmoid_temperature = sigmoid_temperature
+        self.deep_supervision = bool(deep_supervision)
+        self.supervision_weights = tuple(float(weight) for weight in supervision_weights)
+        if self.deep_supervision and len(self.supervision_weights) != 4:
+            raise ValueError(
+                "deep supervision expects 4 weights "
+                f"(full, dec2, dec3, dec4), got {len(self.supervision_weights)}"
+            )
 
         # Encoder (contracting path) - no dropout (keep features)
         self.enc1 = DoubleConv(in_channels, base_channels, dropout=0.0)
@@ -134,12 +111,18 @@ class UNet(nn.Module):
         self.up1 = UpsampleConv(base_channels * 2, base_channels)
         self.dec1 = DoubleConv(base_channels * 2, base_channels, dropout=dropout)
 
-        # Output head
         self.final_conv = nn.Conv2d(base_channels, out_channels, kernel_size=1)
+        self.aux_heads = None
+        if self.deep_supervision:
+            self.aux_heads = nn.ModuleList([
+                nn.Conv2d(base_channels * 2, out_channels, kernel_size=1),
+                nn.Conv2d(base_channels * 4, out_channels, kernel_size=1),
+                nn.Conv2d(base_channels * 8, out_channels, kernel_size=1),
+            ])
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass."""
-        # Encoder
+    def _decoder_features(
+        self, x: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         enc1 = self.enc1(x)
         enc2 = self.enc2(self.pool(enc1))
         enc3 = self.enc3(self.pool(enc2))
@@ -152,24 +135,25 @@ class UNet(nn.Module):
             bottleneck_input = self.se(bottleneck_input)
         bottleneck = self.bottleneck(bottleneck_input)
 
-        # Decoder with skip connections
-        dec4 = self.up4(bottleneck)
-        dec4 = torch.cat([dec4, enc4], dim=1)
-        dec4 = self.dec4(dec4)
+        dec4 = self.dec4(torch.cat([self.up4(bottleneck), enc4], dim=1))
+        dec3 = self.dec3(torch.cat([self.up3(dec4), enc3], dim=1))
+        dec2 = self.dec2(torch.cat([self.up2(dec3), enc2], dim=1))
+        dec1 = self.dec1(torch.cat([self.up1(dec2), enc1], dim=1))
+        return dec1, dec2, dec3, dec4
 
-        dec3 = self.up3(dec4)
-        dec3 = torch.cat([dec3, enc3], dim=1)
-        dec3 = self.dec3(dec3)
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        dec1, _, _, _ = self._decoder_features(x)
+        return torch.sigmoid(self.final_conv(dec1))
 
-        dec2 = self.up2(dec3)
-        dec2 = torch.cat([dec2, enc2], dim=1)
-        dec2 = self.dec2(dec2)
-
-        dec1 = self.up1(dec2)
-        dec1 = torch.cat([dec1, enc1], dim=1)
-        dec1 = self.dec1(dec1)
-
-        output = self.final_conv(dec1)
-        if self.proximity_max > 0:
-            output = _bound_proximity(output, self.proximity_max, self.output_activation, self.sigmoid_temperature)
-        return output
+    def forward_scales(
+        self, x: torch.Tensor,
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
+        if not self.deep_supervision:
+            raise ValueError("forward_scales requires deep_supervision=True")
+        dec1, dec2, dec3, dec4 = self._decoder_features(x)
+        full = torch.sigmoid(self.final_conv(dec1))
+        coarser = tuple(
+            torch.sigmoid(head(features))
+            for head, features in zip(self.aux_heads, (dec2, dec3, dec4))
+        )
+        return full, coarser

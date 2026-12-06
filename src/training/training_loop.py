@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 from src.training.layer_registry import LayerRegistry
 from src.training.trainer import train_one_epoch, validate, save_training_checkpoint, ValidationResult
 from src.training.checkpoint_backup import backup_named_best_checkpoint
+from src.training.seeding import seed_from_config
 from src.training.stop_request import consume_stop_request
 from src.training.visualization import (
     plot_loss,
@@ -39,7 +40,6 @@ class TrainingLoopResult:
     best_val_mae: float
     best_val_iou: float
     metrics_history: Dict[str, List]
-    baseline_mae: Optional[float]
     best_tile_info_so_far: Optional[dict]
     best_iou_tile_info_so_far: Optional[dict]
     best_tile_loss_so_far: float
@@ -54,7 +54,6 @@ class TrainingLoopConfig:
     targets_dir: Path
     layer_registry: LayerRegistry
     tile_size: int
-    target_mode: str
     binary_threshold: float
     iou_threshold: float
     early_stopping_patience: Optional[int]
@@ -87,7 +86,6 @@ class _EpochTracker:
     best_selection_score: float = float("inf")
     best_early_stop_score: float = float("inf")
     early_stopping_counter: int = 0
-    baseline_mae: Optional[float] = None
     encoder_unfrozen: bool = False
     best_tile_loss_so_far: float = float("inf")
     best_tile_info_so_far: Optional[dict] = None
@@ -104,7 +102,7 @@ class _EpochTracker:
     metrics_history: Dict[str, List] = field(default_factory=lambda: {
         "epochs": [], "train_loss": [], "val_loss": [],
         "val_mae": [], "val_iou": [], "learning_rate": [],
-        "improvement_percent": [], "early_stop_counter": [],
+        "early_stop_counter": [],
     })
 
     @classmethod
@@ -123,8 +121,6 @@ class _EpochTracker:
         tracker.best_val_loss = float(state["best_val_loss"])
         tracker.best_val_mae = float(state["best_val_mae"])
         tracker.best_val_iou = float(state["best_val_iou"])
-        bl = state.get("baseline_mae")
-        tracker.baseline_mae = None if bl is None else float(bl)
         tracker.encoder_unfrozen = bool(state["encoder_unfrozen"])
         return tracker
 
@@ -151,9 +147,10 @@ def _build_epoch_train_loader(
     val_tiles: List[dict],
     train_subsample_ratio: float,
     epoch: int,
+    seed: int,
     create_dataloaders_fn: Callable[[List, List], Tuple[DataLoader, DataLoader]],
 ) -> DataLoader:
-    rng = np.random.default_rng(epoch)
+    rng = np.random.default_rng([seed, epoch])
     n = max(1, int(len(train_tiles) * train_subsample_ratio))
     indices = rng.choice(len(train_tiles), size=n, replace=False)
     epoch_tiles = [train_tiles[i] for i in indices]
@@ -171,7 +168,6 @@ def _build_training_loop_state(tracker: _EpochTracker, epoch: int) -> Dict[str, 
         "best_val_loss": float(tracker.best_val_loss),
         "best_val_mae": float(tracker.best_val_mae),
         "best_val_iou": float(tracker.best_val_iou),
-        "baseline_mae": None if tracker.baseline_mae is None else float(tracker.baseline_mae),
         "encoder_unfrozen": bool(tracker.encoder_unfrozen),
         "last_completed_epoch": int(epoch),
     }
@@ -321,6 +317,14 @@ def _save_best_model_and_viz(
     )
 
 
+def _checkpoint_metadata(cfg: TrainingLoopConfig) -> Dict[str, Any]:
+    return {
+        "normalization_stats": dict(cfg.layer_registry.normalization_stats),
+        "layer_names": cfg.layer_registry.layer_names(),
+        "config": cfg.config_snapshot,
+    }
+
+
 def _write_best_checkpoint(
     tracker: _EpochTracker,
     model: nn.Module, optimizer: torch.optim.Optimizer,
@@ -332,6 +336,7 @@ def _write_best_checkpoint(
     save_training_checkpoint(
         cfg.best_model_path, model, optimizer, epoch, val_metrics,
         lr_scheduler=lr_scheduler, training_loop_state=loop_state,
+        checkpoint_metadata=_checkpoint_metadata(cfg),
     )
     if cfg.models_dir is not None and cfg.run_name:
         try:
@@ -353,7 +358,6 @@ def _log_best_tile_figures(tracker: _EpochTracker, model: nn.Module, cfg: Traini
                 model, tracker.best_tile_info_so_far,
                 cfg.targets_dir, cfg.layer_registry,
                 device, cfg.tile_size, cfg.iou_threshold, tracker.best_tile_loss_so_far,
-                target_mode=cfg.target_mode, binary_threshold=cfg.binary_threshold,
             )
             mlflow.log_figure(fig, "plots/best_predicted_tile.png")
             if cfg.loss_plot_path is not None:
@@ -368,7 +372,6 @@ def _log_best_tile_figures(tracker: _EpochTracker, model: nn.Module, cfg: Traini
                 model, tracker.best_iou_tile_info_so_far,
                 cfg.targets_dir, cfg.layer_registry,
                 device, cfg.tile_size, cfg.iou_threshold, tracker.best_iou_so_far,
-                target_mode=cfg.target_mode, binary_threshold=cfg.binary_threshold,
                 tile_loss=tracker.best_iou_tile_loss_so_far,
             )
             mlflow.log_figure(fig, "plots/best_iou_tile.png")
@@ -399,7 +402,6 @@ def _maybe_log_representative_tiles(
         model, cfg.representative_tiles,
         cfg.targets_dir, cfg.layer_registry, device,
         iou_threshold=cfg.iou_threshold, tile_size=cfg.tile_size,
-        target_mode=cfg.target_mode, binary_threshold=cfg.binary_threshold,
     )
     for tid, fig in pred_figures.items():
         mlflow.log_figure(fig, f"prediction_tiles/{tid}.png")
@@ -410,7 +412,6 @@ def _maybe_log_representative_tiles(
         model, cfg.representative_tiles,
         cfg.targets_dir, cfg.layer_registry, device,
         iou_threshold=cfg.iou_threshold, tile_size=cfg.tile_size,
-        target_mode=cfg.target_mode, binary_threshold=cfg.binary_threshold,
     )
     for tid, fig in channel_figures.items():
         mlflow.log_figure(fig, f"representative_channels/{tid}.png")
@@ -440,12 +441,6 @@ def _log_epoch_summary(
         gap_pct = (val_metrics["val_loss"] - train_metrics["train_loss"]) / train_metrics["train_loss"] * 100
         summary += " overfit_gap=%.0f%%"
         args.append(gap_pct)
-    if "val_baseline_mae" in val_metrics:
-        baseline = float(val_metrics["val_baseline_mae"])
-        improvement = float(val_metrics["val_improvement_over_baseline"])
-        pct = (improvement / baseline * 100.0) if baseline > 0 else 0.0
-        summary += " baseline_mae=%.6f improvement=%+.6f (%+.1f%%)"
-        args.extend([baseline, improvement, pct])
     illum_parts = []
     for tag in ("sun", "shadow", "mixed", "ambiguous"):
         key = f"val_iou_{tag}"
@@ -468,6 +463,7 @@ def _save_latest_checkpoint(
     save_training_checkpoint(
         latest_path, model, optimizer, epoch, val_metrics,
         lr_scheduler=lr_scheduler, training_loop_state=loop_state,
+        checkpoint_metadata=_checkpoint_metadata(cfg),
     )
     write_warm_start_manifest(
         cfg.models_dir / WARM_START_MANIFEST_NAME,
@@ -501,7 +497,6 @@ def run_training_loop(
     targets_dir: Path,
     layer_registry: LayerRegistry,
     tile_size: int,
-    target_mode: str,
     binary_threshold: float,
     iou_threshold: float,
     early_stopping_patience: Optional[int],
@@ -536,7 +531,6 @@ def run_training_loop(
     cfg = TrainingLoopConfig(
         targets_dir=targets_dir, layer_registry=layer_registry,
         tile_size=tile_size,
-        target_mode=target_mode, binary_threshold=binary_threshold,
         iou_threshold=iou_threshold, early_stopping_patience=early_stopping_patience,
         early_stopping_min_delta=early_stopping_min_delta, max_grad_norm=max_grad_norm,
         best_model_path=best_model_path, loss_plot_path=loss_plot_path,
@@ -555,6 +549,7 @@ def run_training_loop(
         loss_plot_options=loss_plot_options,
     )
     num_epochs = config["training"]["num_epochs"]
+    seed = seed_from_config(config)
     unfreeze_after_epoch = config["model"].get("encoder", {}).get("unfreeze_after_epoch", 0)
     change_lr_at_unfreeze_ratio = config["model"].get("encoder", {}).get("change_lr_at_unfreeze_ratio")
     max_overfit_gap_ratio = config["training"].get("max_overfit_gap_ratio")
@@ -579,7 +574,7 @@ def run_training_loop(
     for epoch in range(start_epoch, num_epochs + 1):
         if cfg.train_subsample_ratio < 1.0:
             current_train_loader = _build_epoch_train_loader(
-                train_tiles, val_tiles, cfg.train_subsample_ratio, epoch, create_dataloaders_fn,
+                train_tiles, val_tiles, cfg.train_subsample_ratio, epoch, seed, create_dataloaders_fn,
             )
         _maybe_unfreeze_encoder(model, optimizer, tracker, epoch, unfreeze_after_epoch, change_lr_at_unfreeze_ratio)
 
@@ -665,7 +660,6 @@ def run_training_loop(
         best_val_mae=tracker.best_val_mae,
         best_val_iou=tracker.best_val_iou,
         metrics_history=tracker.metrics_history,
-        baseline_mae=tracker.baseline_mae,
         best_tile_info_so_far=tracker.best_tile_info_so_far,
         best_iou_tile_info_so_far=tracker.best_iou_tile_info_so_far,
         best_tile_loss_so_far=tracker.best_tile_loss_so_far,
@@ -705,12 +699,6 @@ def _record_metrics(tracker: _EpochTracker, epoch: int, train_metrics: dict, val
         if not (key.startswith("val_iou_") or key.startswith("val_count_")):
             continue
         tracker.metrics_history.setdefault(key, []).append(float(value))
-    if "val_baseline_mae" in val_metrics:
-        if tracker.baseline_mae is None:
-            tracker.baseline_mae = val_metrics["val_baseline_mae"]
-        improvement = val_metrics["val_improvement_over_baseline"]
-        improvement_percent = (improvement / tracker.baseline_mae) * 100 if tracker.baseline_mae > 0 else 0.0
-        tracker.metrics_history["improvement_percent"].append(improvement_percent)
 
 
 def _log_loss_plot(tracker: _EpochTracker, cfg: TrainingLoopConfig, mlflow, plt) -> None:
@@ -751,7 +739,6 @@ def _build_result(tracker: _EpochTracker, resume_state: Optional[Dict[str, Any]]
         best_val_mae=float(tls.get("best_val_mae", float("inf"))),
         best_val_iou=float(tls.get("best_val_iou", 0.0)),
         metrics_history=tracker.metrics_history,
-        baseline_mae=tracker.baseline_mae,
         best_tile_info_so_far=tracker.best_tile_info_so_far,
         best_iou_tile_info_so_far=tracker.best_iou_tile_info_so_far,
         best_tile_loss_so_far=tracker.best_tile_loss_so_far,

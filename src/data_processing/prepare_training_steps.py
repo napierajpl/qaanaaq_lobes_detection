@@ -123,8 +123,6 @@ def _filter_step(
     cfg: Dict[str, Any],
     tile_dir: str,
 ) -> Tuple[str, List[str]]:
-    filt = cfg.get("filtering", {})
-    lobe_threshold = str(filt.get("lobe_threshold", 5.0))
     return (
         "Filtering tiles (excluding empty RGB + background-only)",
         [
@@ -133,7 +131,6 @@ def _filter_step(
             "--targets", f"{tile_dir}/targets",
             "--output", f"{tile_dir}/filtered_tiles.json",
             "--exclude-background",
-            "--lobe-threshold", lobe_threshold,
         ],
     )
 

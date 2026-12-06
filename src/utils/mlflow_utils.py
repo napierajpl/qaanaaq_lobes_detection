@@ -4,7 +4,7 @@ MLflow utilities for experiment tracking.
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import mlflow
 import mlflow.pytorch
@@ -20,7 +20,6 @@ _PARAM_DISPLAY_NAMES = {
     "unfreeze_after_epoch": "unfreeze_ep",
     "train_split": "train_split",
     "tile_size": "tile",
-    "output_activation": "out_act",
     "architecture": "arch",
 }
 

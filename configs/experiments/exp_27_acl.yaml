@@ -46,7 +46,6 @@ model:
 training:
   loss_function: "acl"
   acl_lambda: 0.5
-  iou_threshold: 0.5
   focal_alpha: 0.75
   focal_gamma: 2.0
   learning_rate: 0.000005

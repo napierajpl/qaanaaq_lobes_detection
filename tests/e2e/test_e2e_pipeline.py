@@ -6,7 +6,6 @@ Run with: pytest tests/e2e/ -m e2e -v
 Skip by default: pytest (without -m e2e) does not run these.
 """
 
-import csv
 import subprocess
 import sys
 from pathlib import Path
@@ -74,41 +73,6 @@ class TestE2EMinimalTraining:
         assert "best_val_loss" in metrics
         assert isinstance(metrics["best_val_loss"], (int, float))
         assert metrics["best_val_loss"] > 0
-
-
-class TestE2EMinimalTuning:
-    """Run one Optuna trial (1 epoch) on dev data and check study result."""
-
-    def test_minimal_tuning_one_trial(self, project_root, tmp_path):
-        if not dev_data_ready(project_root, tile_size=256):
-            pytest.skip(
-                "Dev data (256) not found. Run: poetry run python scripts/prepare_training_data.py --dev"
-            )
-        config_path = make_minimal_config(project_root, tmp_path / "tuning_config_e2e.yaml")
-        csv_path = tmp_path / "e2e_trials.csv"
-
-        result = _run_script(
-            project_root,
-            "scripts/tune_hyperparameters.py",
-            "--config", str(config_path),
-            "--dev",
-            "--n-trials", "1",
-            "--no-seed",
-            "--results-csv", str(csv_path),
-            timeout=600,
-        )
-        assert result.returncode == 0, (result.stdout + result.stderr)
-
-        assert csv_path.exists()
-        with open(csv_path, encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            rows = list(reader)
-        assert len(rows) >= 1, "Expected at least one trial row"
-        row = rows[0]
-        assert row.get("state") in ("COMPLETE", "PRUNED")
-        if row.get("state") == "COMPLETE":
-            val = float(row.get("value", 0))
-            assert val > 0
 
 
 class TestE2EDataPrepThenTraining:

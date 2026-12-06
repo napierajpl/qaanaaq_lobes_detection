@@ -11,6 +11,7 @@ import torch
 import torch.optim as optim
 
 from src.models.factory import create_model
+from src.training.deep_supervision import wrap_criterion
 from src.training.dataloader import (
     load_filtered_tiles,
     load_extended_training_tiles,
@@ -18,7 +19,6 @@ from src.training.dataloader import (
     create_dataloaders,
     get_background_candidates,
 )
-from src.training.layer_registry import LayerRegistry
 from src.training.loss_factory import create_criterion
 from src.training.spatial_split import (
     SpatialSplitConfig,
@@ -36,6 +36,8 @@ from src.training.visualization import (
 )
 
 logger = logging.getLogger(__name__)
+
+BINARY_IOU_THRESHOLD = 0.5
 
 
 def _add_background_tiles(
@@ -247,7 +249,6 @@ def create_training_dataloaders(
         batch_size=config["training"]["batch_size"],
         num_workers=num_workers,
         tile_size=resolved.tile_size,
-        target_mode=resolved.target_mode,
         binary_threshold=resolved.binary_threshold,
         train_augmentation=train_augmentation,
         augmentation_config=augmentation_config,
@@ -258,15 +259,11 @@ def create_training_dataloaders(
 def build_model_and_training_components(
     config: dict,
     in_channels: int,
-    target_mode: str,
     device: torch.device,
 ) -> TrainingComponents:
     logger.info("Creating model...")
     model_config = dict(config["model"])
     model_config["in_channels"] = in_channels
-    if target_mode == "binary":
-        model_config["proximity_max"] = 1
-        model_config["output_activation"] = "sigmoid"
     model = create_model(model_config).to(device)
 
     num_params = sum(p.numel() for p in model.parameters())
@@ -283,11 +280,16 @@ def build_model_and_training_components(
             f"frozen={enc_cfg.get('freeze_encoder', False)})"
         )
 
-    iou_threshold = (
-        0.5 if target_mode == "binary"
-        else config["training"].get("iou_threshold", 5.0)
+    iou_threshold = BINARY_IOU_THRESHOLD
+    criterion = wrap_criterion(
+        create_criterion(config["training"]),
+        model,
     )
-    criterion = create_criterion(config["training"], target_mode=target_mode)
+    if getattr(model, "deep_supervision", False):
+        logger.info(
+            "Deep supervision weights full/dec2/dec3/dec4=%s",
+            model.supervision_weights,
+        )
     optimizer = optim.Adam(
         model.parameters(),
         lr=config["training"]["learning_rate"],

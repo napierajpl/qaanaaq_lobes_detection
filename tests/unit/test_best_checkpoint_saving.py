@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from src.training import training_loop
+from src.training.layer_registry import LayerRegistry
 from src.training.training_loop import _EpochTracker, _save_best_model_and_viz
 
 
@@ -13,6 +14,8 @@ class _StubConfig:
         self.models_dir = None
         self.run_name = None
         self.early_stopping_score = "composite"
+        self.layer_registry = LayerRegistry([])
+        self.config_snapshot = None
 
 
 def _metrics(val_loss: float) -> dict:

@@ -25,6 +25,7 @@ from src.evaluation.checkpoint_eval import (
 )
 from src.training.dataloader import TileDataset
 from src.training.setup import build_model_and_training_components, prepare_tiles_and_splits
+from src.inference.checkpoint_loader import bind_checkpoint_normalization, load_checkpoint
 from src.training.training_config import resolve_training_paths, validate_in_channels
 from src.utils.experiment_config import load_experiment_config
 from src.utils.path_utils import get_project_root, resolve_path
@@ -39,16 +40,15 @@ def _parse_list(text: str, cast) -> List:
     return [cast(x) for x in text.split(",") if x.strip()]
 
 
-def _load_model(config: dict, checkpoint: Path, device: torch.device) -> torch.nn.Module:
+def _load_model(config: dict, state: dict, device: torch.device) -> torch.nn.Module:
     in_channels = validate_in_channels(config)
-    components = build_model_and_training_components(config, in_channels, "binary", device)
-    state = torch.load(checkpoint, map_location=device, weights_only=False)
+    components = build_model_and_training_components(config, in_channels, device)
     components.model.load_state_dict(state["model_state_dict"], strict=True)
     return components.model
 
 
-def _load_models(config: dict, checkpoints: List[Path], device: torch.device) -> torch.nn.Module:
-    models = [_load_model(config, c, device) for c in checkpoints]
+def _load_models(config: dict, states: List[dict], device: torch.device) -> torch.nn.Module:
+    models = [_load_model(config, s, device) for s in states]
     return models[0] if len(models) == 1 else MeanEnsemble(models)
 
 
@@ -60,6 +60,9 @@ def main() -> None:
                         help="One checkpoint, or several to average their probabilities")
     parser.add_argument("--split", choices=tuple(SPLIT_INDEX), default="val")
     parser.add_argument("--mode", default="production", choices=("production", "dev"))
+    parser.add_argument("--recompute-normalization", action="store_true",
+            help="Rebuild normalization stats from the config train split instead of the checkpoint "
+                 "(for checkpoints saved before stats were stored).")
     parser.add_argument("--thresholds", default="0.5", help="Comma list of probability thresholds")
     parser.add_argument("--tolerances", default="5,10,15", help="Comma list of tolerances in pixels")
     parser.add_argument("--min-object-px", type=int, default=0)
@@ -69,16 +72,18 @@ def main() -> None:
     args = parser.parse_args()
 
     config = load_experiment_config(project_root, resolve_path(args.config, project_root))
-    if (config.get("target_mode") or "").lower() != "binary":
-        raise SystemExit("This script is for target_mode: binary.")
     resolved = resolve_training_paths(config, args.mode, project_root, None)
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    model = _load_models(config, [resolve_path(c, project_root) for c in args.checkpoint], device)
+    checkpoint_paths = [resolve_path(c, project_root) for c in args.checkpoint]
+    states = [load_checkpoint(path, device) for path in checkpoint_paths]
+    for path, state in zip(checkpoint_paths, states):
+        bind_checkpoint_normalization(config, resolved, state, path, args.recompute_normalization)
+    model = _load_models(config, states, device)
 
     splits = prepare_tiles_and_splits(config, resolved)
     tiles = splits[SPLIT_INDEX[args.split]]
     dataset = TileDataset(tiles, resolved.targets_dir, resolved.layer_registry,
-                          tile_size=resolved.tile_size, target_mode="proximity")
+                          tile_size=resolved.tile_size)
 
     predictions = collect_predictions(model, dataset, tiles, device)
     results = {}

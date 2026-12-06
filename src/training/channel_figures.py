@@ -1,7 +1,7 @@
 """Per-channel representative-tile figures — dynamically built from LayerRegistry."""
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import matplotlib
 matplotlib.use('Agg')
@@ -165,7 +165,7 @@ def _build_panels(
     return panels
 
 
-def _render_panel(ax, title, data, kind, vmin, vmax, mode, cmap_name="gray"):
+def _render_panel(ax, title, data, kind, vmin, vmax, cmap_name="gray"):
     if kind == "rgb":
         ax.imshow(data)
         ax.set_title(title)
@@ -188,7 +188,7 @@ def _render_panel(ax, title, data, kind, vmin, vmax, mode, cmap_name="gray"):
         ax.set_title(title)
     else:
         im = ax.imshow(data, vmin=vmin, vmax=vmax, cmap="viridis")
-        plt.colorbar(im, ax=ax, shrink=0.6, label="0–1" if mode == "binary" else "0–20")
+        plt.colorbar(im, ax=ax, shrink=0.6, label="0–1")
         ax.set_title(title)
 
 
@@ -200,7 +200,6 @@ def create_representative_tiles_channel_figures(
     device: torch.device,
     iou_threshold: float,
     tile_size: int,
-    target_mode: str = "proximity",
     binary_threshold: float = 1.0,
     plot_options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, plt.Figure]:
@@ -212,11 +211,10 @@ def create_representative_tiles_channel_figures(
         return {}
     tile_size = _infer_tile_size(layer_registry, rep_tiles, tile_size)
     model.eval()
-    mode = (target_mode or "proximity").lower()
-    vmin, vmax = (0.0, 1.0) if mode == "binary" else (0.0, 20.0)
+    vmin, vmax = 0.0, 1.0
     dataset = TileDataset(
         rep_tiles, targets_dir, layer_registry,
-        tile_size=tile_size, target_mode=target_mode, binary_threshold=binary_threshold,
+        tile_size=tile_size, binary_threshold=binary_threshold,
     )
     info_lines = _build_training_params_info_lines(plot_options)
     figures = {}
@@ -245,7 +243,7 @@ def create_representative_tiles_channel_figures(
             panel_title, data, kind = panel[0], panel[1], panel[2]
             panel_cmap = panel[3] if len(panel) > 3 else "gray"
             ax = axes_flat[slot_idx]
-            _render_panel(ax, panel_title, data, kind, vmin, vmax, mode, cmap_name=panel_cmap)
+            _render_panel(ax, panel_title, data, kind, vmin, vmax, cmap_name=panel_cmap)
             ax.axis("off")
         for j in range(len(panels), len(axes_flat)):
             axes_flat[j].axis("off")

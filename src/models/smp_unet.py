@@ -6,7 +6,7 @@ import segmentation_models_pytorch as smp
 import torch
 import torch.nn as nn
 
-from src.models.architectures import _bound_proximity
+from src.models.encoder_mode import encoder_eval_if_frozen
 
 logger = logging.getLogger(__name__)
 
@@ -20,9 +20,6 @@ class SmpUNet(nn.Module):
         pretrained: bool = True,
         freeze_encoder: bool = False,
         decoder_dropout: float = 0.0,
-        proximity_max: float = 0,
-        output_activation: str = "clamp",
-        sigmoid_temperature: float = 0.3,
     ):
         super().__init__()
         self.net = smp.Unet(
@@ -33,9 +30,6 @@ class SmpUNet(nn.Module):
             activation=None,
         )
         self.dropout = nn.Dropout2d(decoder_dropout) if decoder_dropout > 0 else nn.Identity()
-        self.proximity_max = proximity_max
-        self.output_activation = (output_activation or "clamp").lower()
-        self.sigmoid_temperature = sigmoid_temperature
         if freeze_encoder:
             self._set_encoder_trainable(False)
             logger.info("SmpUNet encoder %s frozen", encoder_name)
@@ -48,10 +42,12 @@ class SmpUNet(nn.Module):
         self._set_encoder_trainable(True)
         logger.info("SmpUNet encoder unfrozen")
 
+    def train(self, mode: bool = True):
+        super().train(mode)
+        encoder_eval_if_frozen(self.net.encoder, mode)
+        return self
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         features = self.net.encoder(x)
         decoded = self.dropout(self.net.decoder(features))
-        logits = self.net.segmentation_head(decoded)
-        if self.proximity_max > 0:
-            return _bound_proximity(logits, self.proximity_max, self.output_activation, self.sigmoid_temperature)
-        return logits
+        return torch.sigmoid(self.net.segmentation_head(decoded))

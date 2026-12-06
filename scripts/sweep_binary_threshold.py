@@ -16,6 +16,7 @@ from src.training.setup import (
     create_training_dataloaders,
     prepare_tiles_and_splits,
 )
+from src.inference.checkpoint_loader import bind_checkpoint_normalization, load_checkpoint
 from src.training.training_config import resolve_training_paths, validate_in_channels
 from src.utils.path_utils import get_project_root, resolve_path
 
@@ -78,6 +79,9 @@ def main() -> None:
     parser.add_argument("--n-steps", type=int, default=41, help="Thresholds from lo to hi (inclusive)")
     parser.add_argument("--lo", type=float, default=0.1, help="Min pred threshold")
     parser.add_argument("--hi", type=float, default=0.9, help="Max pred threshold")
+    parser.add_argument("--recompute-normalization", action="store_true",
+        help="Rebuild normalization stats from the config train split instead of the checkpoint "
+             "(for checkpoints saved before stats were stored).")
     args = parser.parse_args()
 
     exp_path = resolve_path(args.config, project_root)
@@ -87,13 +91,11 @@ def main() -> None:
         sys.exit(1)
 
     config = _load_merged_config(project_root, exp_path)
-    if (config.get("target_mode") or "").lower() != "binary":
-        logger.error("This script is for target_mode: binary.")
-        sys.exit(1)
-
     resolved = resolve_training_paths(config, args.mode, project_root, None)
     in_channels = validate_in_channels(config)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    ckpt = load_checkpoint(ckpt_path, device)
+    bind_checkpoint_normalization(config, resolved, ckpt, ckpt_path, args.recompute_normalization)
 
     _, val_tiles, _, _ = prepare_tiles_and_splits(config, resolved, max_tiles=None)
     config["data"] = dict(config.get("data", {}))
@@ -101,10 +103,9 @@ def main() -> None:
     # Non-empty train set required for create_dataloaders; only val_loader is used below.
     _, val_loader = create_training_dataloaders(val_tiles, val_tiles, resolved, config)
     components = build_model_and_training_components(
-        config, in_channels, "binary", device,
+        config, in_channels, device,
     )
     model = components.model
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     model.load_state_dict(ckpt["model_state_dict"], strict=True)
     model.eval()
 

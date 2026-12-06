@@ -18,14 +18,8 @@ except ImportError:
 import torch
 import mlflow
 
-from src.training.dataloader import create_dataloaders
 from src.utils.mlflow_utils import setup_mlflow_experiment
 from src.utils.path_utils import get_project_root, resolve_path
-from src.utils.config_utils import (
-    apply_best_hyperparameters,
-    apply_hyperparameters_from_mlflow_run,
-    APPLIED_HP_DISPLAY_KEYS,
-)
 from src.training.training_config import (
     resolve_training_paths,
     validate_in_channels,
@@ -132,7 +126,6 @@ def train_model_with_config(
     mode: str = "production",
     trial: Optional[object] = None,
     run_name: Optional[str] = None,
-    applied_best_hparams: Optional[dict] = None,
     max_tiles: Optional[int] = None,
     filtered_tiles_override: Optional[Path] = None,
     resume_from: Optional[Path] = None,
@@ -152,7 +145,6 @@ def train_model_with_config(
     targets_dir = resolved.targets_dir
     models_dir = resolved.models_dir
     tile_size = resolved.tile_size
-    target_mode = resolved.target_mode
     binary_threshold = resolved.binary_threshold
     path_key = resolved.path_key
 
@@ -164,6 +156,7 @@ def train_model_with_config(
     normalization_stats = get_normalization_stats(
         train_tiles, layer_registry, use_bg_aug, extended_path,
     )
+    layer_registry.set_normalization_stats(normalization_stats)
 
     train_subsample_ratio = config["data"].get("train_subsample_ratio", 1.0)
     if train_subsample_ratio < 1.0:
@@ -182,7 +175,7 @@ def train_model_with_config(
         torch.backends.cudnn.benchmark = True
     logger.info(f"Using device: {device}")
     components = build_model_and_training_components(
-        config, in_channels, target_mode, device
+        config, in_channels, device
     )
     model = components.model
     criterion = components.criterion
@@ -290,7 +283,7 @@ def train_model_with_config(
     with mlflow.start_run(run_name=run_name):
         loss_plot_path = get_loss_plot_path_and_print_run_start(run_name)
         log_run_config_and_trial_metadata(
-            config, mode, run_name, trial, applied_best_hparams,
+            config, mode, run_name, trial,
             num_params, trainable_params, len(train_tiles), len(val_tiles), train_subsample_ratio,
             architecture, in_channels, iou_threshold,
             resolved.filtered_tiles_path, targets_dir, val_tiles,
@@ -313,18 +306,8 @@ def train_model_with_config(
         logger.info("IoU threshold: %s", iou_threshold)
         create_initial_loss_placeholder()
 
-        _train_aug = config["data"].get("augmentation", False)
-        _aug_cfg = config["data"].get("augmentation_config", {})
-        _num_workers = int(config["data"].get("dataloader_num_workers", 0))
-
         def _make_loaders(tr, val):
-            return create_dataloaders(
-                tr, val, targets_dir, layer_registry,
-                batch_size=config["training"]["batch_size"],
-                num_workers=_num_workers,
-                tile_size=tile_size, target_mode=target_mode, binary_threshold=binary_threshold,
-                train_augmentation=_train_aug, augmentation_config=_aug_cfg,
-            )
+            return create_training_dataloaders(tr, val, resolved, config)
 
         training_start_time = time.time()
         loss_plot_options["training_start_datetime"] = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -349,7 +332,7 @@ def train_model_with_config(
             config, model, criterion, optimizer, lr_scheduler, device,
             train_tiles, val_tiles, train_loader, val_loader, _make_loaders,
             targets_dir, layer_registry,
-            tile_size, target_mode, binary_threshold,
+            tile_size, binary_threshold,
             iou_threshold, early_stopping_patience, early_stopping_min_delta, max_grad_norm,
             best_model_path, loss_plot_path, trial, run_name, train_subsample_ratio, optuna,
             resume_state=resume_loop_state,
@@ -385,33 +368,12 @@ def train_model_with_config(
             run_post_training_visualization(
                 config, model, result,
                 targets_dir, layer_registry,
-                device, tile_size, iou_threshold, target_mode, binary_threshold,
+                device, tile_size, iou_threshold, binary_threshold,
                 all_tiles, path_key, loss_plot_path, loss_plot_options, elapsed_seconds,
             )
         save_mlflow_model_if_enabled(model, mlflow_config, trial)
 
     return best_val_loss
-
-
-def _print_applied_hyperparameters(applied_best_hparams: dict, header: str) -> None:
-    if not applied_best_hparams:
-        return
-    hp = applied_best_hparams.get("hyperparameters") or {}
-    run_id = applied_best_hparams.get("run_id")
-    trial_num = applied_best_hparams.get("best_trial_number")
-    best_val = applied_best_hparams.get("best_validation_loss")
-    print("")
-    print(header)
-    if run_id is not None:
-        print(f"  run_id: {run_id}")
-    if trial_num is not None:
-        print(f"  best_trial_number: {trial_num}")
-    print(f"  best_validation_loss: {best_val}")
-    for key in APPLIED_HP_DISPLAY_KEYS:
-        if key in hp:
-            print(f"  {key}: {hp[key]}")
-    print("=" * (len(header) if len(header) > 40 else 40))
-    print("")
 
 
 def main():
@@ -423,30 +385,6 @@ def main():
     with open(config_path, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     apply_cli_overrides(config, args)
-
-    applied_best_hparams = None
-    tracking_uri = config.get("mlflow", {}).get("tracking_uri")
-    if args.hp_from_run_id:
-        applied_best_hparams = apply_hyperparameters_from_mlflow_run(
-            config, args.hp_from_run_id, tracking_uri=tracking_uri
-        )
-        _print_applied_hyperparameters(
-            applied_best_hparams,
-            "=== Applied hyperparameters from MLflow run ===",
-        )
-    elif args.best_hparams:
-        best_hp_path = args.best_hparams_path or (project_root / "configs" / "best_hyperparameters.yaml")
-        best_hp_path = resolve_path(best_hp_path, project_root)
-        if not best_hp_path.exists():
-            raise FileNotFoundError(
-                f"Best hyperparameters file not found: {best_hp_path}. "
-                "Run tune_hyperparameters.py first or set --best-hparams-path."
-            )
-        applied_best_hparams = apply_best_hyperparameters(config, best_hp_path)
-        _print_applied_hyperparameters(
-            applied_best_hparams,
-            "=== Applied best hyperparameters (from best_hyperparameters.yaml) ===",
-        )
 
     if args.mode is not None:
         mode = args.mode
@@ -463,7 +401,6 @@ def main():
         mode=mode,
         trial=None,
         run_name=args.run_name,
-        applied_best_hparams=applied_best_hparams,
         max_tiles=args.max_tiles,
         filtered_tiles_override=args.filtered_tiles,
         resume_from=resume_path,

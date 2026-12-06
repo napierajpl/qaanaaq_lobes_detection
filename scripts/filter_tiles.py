@@ -84,19 +84,6 @@ Examples:
         help="Minimum fraction of target pixels that must be positive (optional)",
     )
 
-    parser.parser.add_argument(
-        "--lobe-threshold",
-        type=float,
-        default=5.0,
-        help="Threshold for lobe pixels in baseline computation (default: 5.0)",
-    )
-
-    parser.parser.add_argument(
-        "--no-baselines",
-        action="store_true",
-        help="Skip computing per-tile baseline metrics (faster but less informative)",
-    )
-
     args = parser.parse_args()
 
     # Resolve paths
@@ -131,8 +118,6 @@ Examples:
         features_dir=features_dir,
         targets_dir=targets_dir,
         output_file=output_file,
-        compute_baselines=not args.no_baselines,
-        lobe_threshold=args.lobe_threshold,
     )
 
     # Print summary

@@ -98,17 +98,11 @@ def _plot_iou_axis(
 def plot_mae_comparison(
     epochs: List[int],
     model_mae: List[float],
-    baseline_mae: Optional[float] = None,
     output_path: Optional[Path] = None,
 ) -> plt.Figure:
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.plot(epochs, model_mae, 'b-', linewidth=2, label='Model MAE', marker='o', markersize=4)
-    if baseline_mae is not None:
-        ax.axhline(y=baseline_mae, color='r', linestyle='--', linewidth=2, label=f'Baseline MAE ({baseline_mae:.4f})')
     y_min, y_max = _calculate_smart_ylim(model_mae)
-    if baseline_mae is not None:
-        all_values = model_mae + [baseline_mae]
-        y_min, y_max = _calculate_smart_ylim(all_values)
     ax.set_ylim(bottom=y_min, top=y_max)
     ax.set_xlabel('Epoch', fontsize=12)
     ax.set_ylabel('MAE', fontsize=12)
@@ -303,31 +297,8 @@ def plot_iou(
     return fig
 
 
-def plot_improvement_percentage(
-    epochs: List[int],
-    improvement_percent: List[float],
-    output_path: Optional[Path] = None,
-) -> plt.Figure:
-    fig, ax = plt.subplots(figsize=(10, 6))
-    colors = ['g' if p >= 0 else 'r' for p in improvement_percent]
-    ax.bar(epochs, improvement_percent, color=colors, alpha=0.6, edgecolor='black', linewidth=0.5)
-    ax.axhline(y=0, color='black', linestyle='-', linewidth=1)
-    y_min, y_max = _calculate_smart_ylim(improvement_percent, padding=0.15)
-    ax.set_ylim(bottom=y_min, top=y_max)
-    ax.set_xlabel('Epoch', fontsize=12)
-    ax.set_ylabel('Improvement (%)', fontsize=12)
-    ax.set_title('Percent Improvement Over Baseline', fontsize=14, fontweight='bold')
-    ax.grid(True, alpha=0.3, axis='y')
-    ax.set_xlim(left=min(epochs) - 0.5, right=max(epochs) + 0.5)
-    plt.tight_layout()
-    if output_path:
-        fig.savefig(output_path, dpi=150, bbox_inches='tight')
-    return fig
-
-
 def create_training_plots(
     metrics_history: Dict[str, List[float]],
-    baseline_mae: Optional[float] = None,
     output_dir: Optional[Path] = None,
     loss_plot_options: Optional[Dict[str, Any]] = None,
     which_plots: Optional[Sequence[str]] = None,
@@ -343,7 +314,7 @@ def create_training_plots(
         return want is None or name in want
 
     if _want('mae_comparison') and 'val_mae' in metrics_history:
-        fig = plot_mae_comparison(epochs, metrics_history['val_mae'], baseline_mae)
+        fig = plot_mae_comparison(epochs, metrics_history['val_mae'])
         figures['mae_comparison'] = fig
         if output_dir:
             fig.savefig(output_dir / 'mae_comparison.png', dpi=150, bbox_inches='tight')
@@ -378,10 +349,4 @@ def create_training_plots(
         figures['iou'] = fig
         if output_dir:
             fig.savefig(output_dir / 'iou.png', dpi=150, bbox_inches='tight')
-    improvement_percent = metrics_history.get('improvement_percent', [])
-    if _want('improvement_percent') and improvement_percent and len(improvement_percent) == len(epochs):
-        fig = plot_improvement_percentage(epochs, improvement_percent)
-        figures['improvement_percent'] = fig
-        if output_dir:
-            fig.savefig(output_dir / 'improvement_percent.png', dpi=150, bbox_inches='tight')
     return figures

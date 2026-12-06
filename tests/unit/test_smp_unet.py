@@ -12,8 +12,6 @@ def _config(**overrides):
         "architecture": "smp_unet",
         "in_channels": 3,
         "out_channels": 1,
-        "proximity_max": 1,
-        "output_activation": "sigmoid",
         "encoder": {"name": "resnet18", "pretrained": False, "freeze_encoder": False},
     }
     config.update(overrides)

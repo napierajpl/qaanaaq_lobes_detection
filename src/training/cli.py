@@ -42,24 +42,6 @@ TRAIN_MODEL_ARG_SPECS: List[dict] = [
         "help": "Override data tile size from config (e.g. 256 for dev when dev/train_512 does not exist)",
     },
     {
-        "option": "--best-hparams",
-        "action": "store_true",
-        "help": "Override config with best hyperparameters from configs/best_hyperparameters.yaml",
-    },
-    {
-        "option": "--best-hparams-path",
-        "type": Path,
-        "default": None,
-        "help": "Path to best hyperparameters YAML (default: configs/best_hyperparameters.yaml)",
-    },
-    {
-        "option": "--hp_from_run_id",
-        "type": str,
-        "default": None,
-        "metavar": "RUN_ID",
-        "help": "Apply hyperparameters from an MLflow run ID (e.g. from MLflow UI).",
-    },
-    {
         "option": "--max-tiles",
         "type": int,
         "default": None,

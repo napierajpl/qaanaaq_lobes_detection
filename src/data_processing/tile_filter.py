@@ -80,28 +80,16 @@ class TileFilter:
 
             return is_valid, stats
 
-    def check_target_tile(
-        self,
-        tile_path: Path,
-        compute_baselines: bool = True,
-        lobe_threshold: float = 5.0
-    ) -> Tuple[bool, Dict]:
+    def check_target_tile(self, tile_path: Path) -> Tuple[bool, Dict]:
         """
-        Check if target tile has any positive values (lobes) and compute baseline statistics.
-
-        Args:
-            tile_path: Path to target tile (proximity map)
-            compute_baselines: If True, compute per-tile baseline metrics
-            lobe_threshold: Threshold for lobe pixels (default: 5.0)
+        Check if target tile has any positive values (lobes).
 
         Returns:
-            Tuple of (has_targets, stats_dict)
-            stats_dict contains: positive_pixels, total_pixels, coverage_ratio, max_value,
-            and optionally baseline_metrics if compute_baselines=True
+            Tuple of (has_targets, stats_dict) where stats_dict contains
+            positive_pixels, total_pixels, coverage_ratio and max_value.
         """
         with rasterio.open(tile_path) as src:
             target_data = src.read(1)
-            flat_data = target_data.flatten()
 
             # Check for positive values (proximity map: 1-10 are positive, 0 is background)
             positive_mask = target_data > 0
@@ -120,132 +108,13 @@ class TileFilter:
                 "max_value": max_value,
             }
 
-            # Compute per-tile baseline statistics
-            if compute_baselines:
-                baseline_stats = self._compute_tile_baselines(flat_data, lobe_threshold)
-                stats["baseline_metrics"] = baseline_stats
-
             return has_targets, stats
-
-    def _compute_tile_baselines(
-        self,
-        target_values: np.ndarray,
-        lobe_threshold: float = 5.0
-    ) -> Dict:
-        """
-        Compute baseline metrics for a single tile.
-
-        Args:
-            target_values: Flattened array of target values
-            lobe_threshold: Threshold for lobe pixels
-
-        Returns:
-            Dictionary with baseline statistics
-        """
-        # Basic statistics
-        mean_val = float(np.mean(target_values))
-        median_val = float(np.median(target_values))
-        std_val = float(np.std(target_values))
-        min_val = float(np.min(target_values))
-        max_val = float(np.max(target_values))
-
-        # Class imbalance
-        lobe_mask = target_values >= lobe_threshold
-        background_mask = target_values < lobe_threshold
-
-        lobe_pixels = int(np.sum(lobe_mask))
-        background_pixels = int(np.sum(background_mask))
-        lobe_fraction = float(lobe_pixels / len(target_values)) if len(target_values) > 0 else 0.0
-
-        # Baseline MAE strategies
-        mae_predict_zero = float(np.mean(np.abs(target_values - 0.0)))
-        mae_predict_mean = float(np.mean(np.abs(target_values - mean_val)))
-        mae_predict_median = float(np.mean(np.abs(target_values - median_val)))
-
-        # Baseline RMSE strategies
-        rmse_predict_zero = float(np.sqrt(np.mean((target_values - 0.0) ** 2)))
-        rmse_predict_mean = float(np.sqrt(np.mean((target_values - mean_val) ** 2)))
-
-        # Per-class baselines
-        lobe_values = target_values[lobe_mask]
-        background_values = target_values[background_mask]
-
-        if len(lobe_values) > 0:
-            lobe_mean = float(np.mean(lobe_values))
-            mae_lobe_predict_zero = float(np.mean(np.abs(lobe_values - 0.0)))
-            mae_lobe_predict_mean = float(np.mean(np.abs(lobe_values - lobe_mean)))
-        else:
-            lobe_mean = 0.0
-            mae_lobe_predict_zero = 0.0
-            mae_lobe_predict_mean = 0.0
-
-        if len(background_values) > 0:
-            mae_background_predict_zero = float(np.mean(np.abs(background_values - 0.0)))
-        else:
-            mae_background_predict_zero = 0.0
-
-        # Weighted baseline (optimal per-class strategy)
-        if len(target_values) > 0:
-            weighted_mae = (
-                mae_background_predict_zero * len(background_values) +
-                mae_lobe_predict_mean * len(lobe_values)
-            ) / len(target_values)
-        else:
-            weighted_mae = 0.0
-
-        # Baseline IoU (predict 0 everywhere = no lobes predicted)
-        target_binary = (target_values >= lobe_threshold).astype(float)
-        pred_zero_binary = np.zeros_like(target_binary)
-        intersection = np.sum(pred_zero_binary * target_binary)
-        union = np.sum(pred_zero_binary) + np.sum(target_binary) - intersection
-        iou_predict_zero = float(intersection / union) if union > 0 else (1.0 if intersection == 0 else 0.0)
-
-        return {
-            "statistics": {
-                "mean": mean_val,
-                "median": median_val,
-                "std": std_val,
-                "min": min_val,
-                "max": max_val,
-            },
-            "class_imbalance": {
-                "lobe_pixels": lobe_pixels,
-                "background_pixels": background_pixels,
-                "lobe_fraction": lobe_fraction,
-                "lobe_threshold": lobe_threshold,
-            },
-            "baseline_mae": {
-                "predict_zero": mae_predict_zero,
-                "predict_mean": mae_predict_mean,
-                "predict_median": mae_predict_median,
-                "weighted_optimal": float(weighted_mae),
-            },
-            "baseline_rmse": {
-                "predict_zero": rmse_predict_zero,
-                "predict_mean": rmse_predict_mean,
-            },
-            "baseline_iou": {
-                "predict_zero": iou_predict_zero,
-            },
-            "per_class_baselines": {
-                "lobe": {
-                    "mean": lobe_mean,
-                    "mae_predict_zero": mae_lobe_predict_zero,
-                    "mae_predict_mean": mae_lobe_predict_mean,
-                },
-                "background": {
-                    "mae_predict_zero": mae_background_predict_zero,
-                },
-            },
-        }
 
     def filter_tile_pairs(
         self,
         features_dir: Path,
         targets_dir: Path,
         output_file: Optional[Path] = None,
-        compute_baselines: bool = True,
-        lobe_threshold: float = 5.0,
     ) -> Tuple[List[Dict], Dict]:
         """
         Filter tile pairs based on RGB and target criteria.
@@ -310,11 +179,7 @@ class TileFilter:
                 continue
 
             # Check target tile
-            has_targets, target_stats = self.check_target_tile(
-                target_tile,
-                compute_baselines=compute_baselines,
-                lobe_threshold=lobe_threshold
-            )
+            has_targets, target_stats = self.check_target_tile(target_tile)
 
             # Apply filtering logic
             if not self.include_background_only and not has_targets:

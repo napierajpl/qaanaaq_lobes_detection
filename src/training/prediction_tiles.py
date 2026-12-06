@@ -1,7 +1,7 @@
 """Prediction-vs-target tile visualizations (RGB | Target | Prediction)."""
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Union
 
 import matplotlib
 matplotlib.use('Agg')
@@ -82,14 +82,12 @@ def _load_rgb_for_display(tile_id: str, layer_registry: LayerRegistry) -> np.nda
     return rgb.astype(np.float32)
 
 
-def _add_proximity_scale_and_extrema(
+def _add_probability_scale_and_extrema(
     ax: plt.Axes,
     data: np.ndarray,
-    vmin: float = 0.0,
-    vmax: float = 20.0,
-    colorbar_label: str = "proximity",
+    colorbar_label: str = "lobe (0-1)",
 ) -> None:
-    im = ax.imshow(data, vmin=vmin, vmax=vmax, cmap="viridis")
+    im = ax.imshow(data, vmin=0.0, vmax=1.0, cmap="viridis")
     plt.colorbar(im, ax=ax, shrink=0.7, label=colorbar_label)
     flat = np.nan_to_num(data, nan=np.nanmean(data)).ravel()
     if flat.size == 0:
@@ -143,7 +141,6 @@ def _create_tile_prediction_figure(
     tile_size: int,
     iou_threshold: float,
     title: str,
-    target_mode: str = "proximity",
     binary_threshold: float = 1.0,
 ) -> plt.Figure:
     from src.training.dataloader import TileDataset
@@ -151,10 +148,9 @@ def _create_tile_prediction_figure(
 
     tile_size = _infer_tile_size(layer_registry, [tile_info], tile_size)
     model.eval()
-    mode = (target_mode or "proximity").lower()
     dataset = TileDataset(
         [tile_info], Path(targets_dir), layer_registry,
-        tile_size=tile_size, target_mode=target_mode, binary_threshold=binary_threshold,
+        tile_size=tile_size, binary_threshold=binary_threshold,
     )
     features, target = dataset[0]
     features_batch = features.unsqueeze(0).to(device)
@@ -169,26 +165,20 @@ def _create_tile_prediction_figure(
     iou = compute_iou(pred_t, target_t, threshold=iou_threshold)
     tid = tile_info.get("tile_id", "?")
     rgb = _load_rgb_for_display(tid, layer_registry)
-    if mode == "binary":
-        vmin, vmax = 0.0, 1.0
-        colorbar_label = "lobe (0-1)"
-        target_title = "Target (0/1)"
-    else:
-        vmin, vmax = 0.0, 20.0
-        colorbar_label = "proximity"
-        target_title = "Proximity (target)"
+    colorbar_label = "lobe (0-1)"
+    target_title = "Target (0/1)"
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.5))
     axes[0].imshow(rgb)
     axes[0].set_title("RGB")
     axes[0].axis("off")
     axes[1].set_title(target_title)
-    _add_proximity_scale_and_extrema(axes[1], target_np, vmin, vmax, colorbar_label)
+    _add_probability_scale_and_extrema(axes[1], target_np, colorbar_label)
     axes[1].axis("off")
     axes[2].set_title("Prediction")
-    _add_proximity_scale_and_extrema(axes[2], pred_np, vmin, vmax, colorbar_label)
+    _add_probability_scale_and_extrema(axes[2], pred_np, colorbar_label)
     axes[2].axis("off")
     subtitle = f"{title}  |  MAE: {mae:.4f}  RMSE: {rmse:.4f}  IoU: {iou:.4f}"
-    if mode == "binary" and np.max(target_np) <= 0:
+    if np.max(target_np) <= 0:
         subtitle += "  (background tile — target all 0)"
     fig.suptitle(subtitle, fontsize=10)
     plt.tight_layout()
@@ -198,33 +188,28 @@ def _create_tile_prediction_figure(
 def show_tile_prediction(
     model, tile_info, targets_dir, layer_registry, device,
     tile_size, iou_threshold, title,
-    target_mode="proximity", binary_threshold=1.0,
 ) -> plt.Figure:
     return _create_tile_prediction_figure(
         model, tile_info, targets_dir, layer_registry,
         device, tile_size, iou_threshold, title,
-        target_mode=target_mode, binary_threshold=binary_threshold,
     )
 
 
 def show_best_predicted_tile(
     model, tile_info, targets_dir, layer_registry, device,
     tile_size, iou_threshold, loss_value,
-    target_mode="proximity", binary_threshold=1.0,
 ) -> plt.Figure:
     tid = tile_info.get("tile_id", "?")
     title = f"Lowest-loss tile  |  {tid}  |  loss: {loss_value:.6f}"
     return show_tile_prediction(
         model, tile_info, targets_dir, layer_registry,
         device, tile_size, iou_threshold, title,
-        target_mode=target_mode, binary_threshold=binary_threshold,
     )
 
 
 def show_highest_iou_tile(
     model, tile_info, targets_dir, layer_registry, device,
     tile_size, iou_threshold, iou_value,
-    target_mode="proximity", binary_threshold=1.0,
     tile_loss=None,
 ) -> plt.Figure:
     tid = tile_info.get("tile_id", "?")
@@ -234,7 +219,6 @@ def show_highest_iou_tile(
     return show_tile_prediction(
         model, tile_info, targets_dir, layer_registry,
         device, tile_size, iou_threshold, title,
-        target_mode=target_mode, binary_threshold=binary_threshold,
     )
 
 
@@ -246,7 +230,6 @@ def create_prediction_tile_figures(
     device: torch.device,
     iou_threshold: float = 5.0,
     tile_size: int = 256,
-    target_mode: str = "proximity",
     binary_threshold: float = 1.0,
 ) -> Dict[str, plt.Figure]:
     from src.training.dataloader import TileDataset
@@ -254,16 +237,11 @@ def create_prediction_tile_figures(
 
     tile_size = _infer_tile_size(layer_registry, rep_tiles, tile_size)
     model.eval()
-    mode = (target_mode or "proximity").lower()
-    if mode == "binary":
-        vmin, vmax = 0.0, 1.0
-        target_title = "Target (0/1)"
-    else:
-        vmin, vmax = 0.0, 20.0
-        target_title = "Proximity (target)"
+    vmin, vmax = 0.0, 1.0
+    target_title = "Target (0/1)"
     dataset = TileDataset(
         rep_tiles, targets_dir, layer_registry,
-        tile_size=tile_size, target_mode=target_mode, binary_threshold=binary_threshold,
+        tile_size=tile_size, binary_threshold=binary_threshold,
     )
     figures = {}
     for i, tile_info in enumerate(rep_tiles):
@@ -285,11 +263,11 @@ def create_prediction_tile_figures(
         axes[0].set_title("RGB")
         axes[0].axis("off")
         im1 = axes[1].imshow(target_np, vmin=vmin, vmax=vmax, cmap="viridis")
-        plt.colorbar(im1, ax=axes[1], shrink=0.7, label="Target" if mode == "binary" else "0–20")
+        plt.colorbar(im1, ax=axes[1], shrink=0.7, label="Target")
         axes[1].set_title(target_title)
         axes[1].axis("off")
         im2 = axes[2].imshow(pred_np, vmin=vmin, vmax=vmax, cmap="viridis")
-        plt.colorbar(im2, ax=axes[2], shrink=0.7, label="Pred" if mode == "binary" else "0–20")
+        plt.colorbar(im2, ax=axes[2], shrink=0.7, label="Pred")
         axes[2].set_title("Prediction")
         axes[2].axis("off")
         title = f"Tile: {tid}  |  MAE: {mae:.4f}  RMSE: {rmse:.4f}  IoU: {iou:.4f}"

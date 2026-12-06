@@ -26,6 +26,7 @@ from src.evaluation.checkpoint_eval import predict_tiles
 from src.evaluation.false_positive_components import component_polygons, find_unlabelled_components
 from src.training.dataloader import TileDataset
 from src.training.setup import build_model_and_training_components, prepare_tiles_and_splits
+from src.inference.checkpoint_loader import bind_checkpoint_normalization, load_checkpoint
 from src.training.training_config import resolve_training_paths, validate_in_channels
 from src.utils.experiment_config import load_experiment_config
 from src.utils.path_utils import get_project_root, resolve_path
@@ -55,6 +56,9 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--split", nargs="+", choices=tuple(SPLIT_INDEX), default=["val", "test"])
     parser.add_argument("--mode", default="production", choices=("production", "dev"))
+    parser.add_argument("--recompute-normalization", action="store_true",
+            help="Rebuild normalization stats from the config train split instead of the checkpoint "
+                 "(for checkpoints saved before stats were stored).")
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--min-distance-px", type=float, default=25, help="25 px = 5 m at 0.2 m/px")
     parser.add_argument("--min-area-px", type=int, default=400, help="400 px = 16 m²")
@@ -67,13 +71,14 @@ def main() -> None:
     resolved = resolve_training_paths(config, args.mode, project_root, None)
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
     components = build_model_and_training_components(config, validate_in_channels(config), "binary", device)
-    state = torch.load(resolve_path(args.checkpoint, project_root), map_location=device, weights_only=False)
+    state = load_checkpoint(resolve_path(args.checkpoint, project_root), device)
+    bind_checkpoint_normalization(config, resolved, state, args.checkpoint, args.recompute_normalization)
     components.model.load_state_dict(state["model_state_dict"], strict=True)
 
     splits = prepare_tiles_and_splits(config, resolved)
     tiles = [t for name in args.split for t in splits[SPLIT_INDEX[name]]]
     dataset = TileDataset(tiles, resolved.targets_dir, resolved.layer_registry,
-                          tile_size=resolved.tile_size, target_mode="proximity")
+                          tile_size=resolved.tile_size)
 
     rows, crs = [], None
     for index, prob, proximity in predict_tiles(components.model, dataset, device):

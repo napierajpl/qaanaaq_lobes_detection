@@ -6,7 +6,7 @@ import logging
 import torch
 import torch.nn as nn
 
-from src.models.architectures import _bound_proximity
+from src.models.encoder_mode import encoder_eval_if_frozen
 
 # Optional dependency - import at top level per cursorrules
 try:
@@ -84,9 +84,6 @@ class SatlasPretrainUNet(nn.Module):
         use_ppm: bool = False,
         ppm_bins: tuple = (1, 2, 3, 6),
         se_reduction: int = 16,
-        proximity_max: float = 0,
-        output_activation: str = "clamp",
-        sigmoid_temperature: float = 0.3,
     ):
         """
         Initialize SatlasPretrain U-Net.
@@ -102,15 +99,9 @@ class SatlasPretrainUNet(nn.Module):
             use_ppm: Whether to use Pyramid Pooling Module on enc4 before bottleneck (default: False)
             ppm_bins: Pool sizes for PPM (default: (1, 2, 3, 6))
             se_reduction: Channel reduction ratio for SE (default: 16)
-            proximity_max: If > 0, bound output to [0, proximity_max] (default: 0 = no bound)
-            output_activation: "clamp" | "sigmoid" | "sigmoid_steep"
-            sigmoid_temperature: For sigmoid_steep (default 0.3).
         """
         super().__init__()
 
-        self.proximity_max = proximity_max
-        self.output_activation = (output_activation or "clamp").lower()
-        self.sigmoid_temperature = sigmoid_temperature
         self.encoder_name = encoder_name
         self.pretrained = pretrained
         self.freeze_encoder = freeze_encoder
@@ -245,6 +236,11 @@ class SatlasPretrainUNet(nn.Module):
             param.requires_grad = True
         logger.info("Encoder unfrozen (parameters require_grad=True)")
 
+    def train(self, mode: bool = True):
+        super().train(mode)
+        encoder_eval_if_frozen(self.encoder, mode)
+        return self
+
     def _match_size(self, x: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         """
         Match spatial dimensions of x to target using interpolation.
@@ -319,14 +315,7 @@ class SatlasPretrainUNet(nn.Module):
         dec1 = torch.cat([dec1, enc1], dim=1)
         dec1 = self.decoder["dec1"](dec1)
 
-        output = self.final_conv(dec1)
-        if self.proximity_max > 0:
-            output = _bound_proximity(
-                output,
-                self.proximity_max,
-                self.output_activation,
-                self.sigmoid_temperature,
-            )
+        output = torch.sigmoid(self.final_conv(dec1))
         if output.shape[2:] != input_size:
             output = torch.nn.functional.interpolate(
                 output, size=input_size, mode='bilinear', align_corners=False

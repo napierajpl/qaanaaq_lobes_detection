@@ -122,13 +122,11 @@ def test_plain_unet_keeps_se_and_ppm_off_the_skip():
     from src.models.architectures import UNet
     from src.models.factory import create_model
 
-    plain = UNet(in_channels=3, base_channels=8, proximity_max=1, output_activation="sigmoid")
+    plain = UNet(in_channels=3, base_channels=8)
     with_both = create_model({
         "architecture": "unet",
         "in_channels": 3,
         "base_channels": 8,
-        "proximity_max": 1,
-        "output_activation": "sigmoid",
         "use_se": True,
         "use_ppm": True,
     })

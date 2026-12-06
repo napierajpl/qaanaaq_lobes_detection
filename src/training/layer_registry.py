@@ -54,6 +54,15 @@ class LayerRegistry:
         self._enabled = [l for l in layers if l.spec.enabled]
         self.normalization_stats = normalization_stats or {}
 
+    def needs_normalization_stats(self) -> bool:
+        return any(
+            not layer.is_metadata and layer.spec.normalization == "standardize"
+            for layer in self._enabled
+        )
+
+    def set_normalization_stats(self, stats: Dict[str, Dict[str, float]]) -> None:
+        self.normalization_stats = dict(stats)
+
     @property
     def enabled_layers(self) -> List[ResolvedLayer]:
         return list(self._enabled)
@@ -157,10 +166,13 @@ class LayerRegistry:
         if norm == "rgb":
             return normalize_rgb(data)
         if norm == "standardize":
-            stats = self.normalization_stats.get(layer.spec.name, {})
-            mean = stats.get("mean")
-            std = stats.get("std")
-            result, _, _ = standardize_channel(data, mean=mean, std=std)
+            stats = self.normalization_stats.get(layer.spec.name)
+            if stats is None:
+                raise ValueError(
+                    f"No normalization stats for standardized layer '{layer.spec.name}'. "
+                    "Fit them on the train split before loading tiles."
+                )
+            result, _, _ = standardize_channel(data, mean=stats["mean"], std=stats["std"])
             return np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
         if norm == "clip01":
             return np.clip(data, 0.0, 1.0)
@@ -231,7 +243,6 @@ class LayerRegistry:
                     "mean": float(np.mean(finite)),
                     "std": std,
                 }
-        self.normalization_stats = stats
         return stats
 
 

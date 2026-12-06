@@ -60,6 +60,22 @@ def compute_iou(pred: torch.Tensor, target: torch.Tensor, threshold: float = 5.0
     return (intersection / union).item()
 
 
+def intersection_and_union(pred: torch.Tensor, target: torch.Tensor, threshold: float) -> tuple[int, int]:
+    """Pixel counts of the lobe mask (pred and target >= threshold) for pooling across batches."""
+    pred_binary = pred >= threshold
+    target_binary = target >= threshold
+    intersection = int((pred_binary & target_binary).sum().item())
+    union = int((pred_binary | target_binary).sum().item())
+    return intersection, union
+
+
+def pooled_iou(intersection: int, union: int) -> float:
+    """Same empty-union convention as compute_iou: both empty -> 1.0, else 0.0."""
+    if union == 0:
+        return 1.0
+    return intersection / union
+
+
 def compute_iou_per_sample(
     pred: torch.Tensor, target: torch.Tensor, threshold: float = 5.0,
 ) -> List[float]:

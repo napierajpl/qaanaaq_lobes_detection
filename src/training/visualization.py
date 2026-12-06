@@ -15,7 +15,6 @@ from src.training.loss_plots import (  # noqa: F401
     plot_loss_simple,
     plot_loss,
     plot_iou,
-    plot_improvement_percentage,
     create_training_plots,
 )
 from src.training.prediction_tiles import (  # noqa: F401
@@ -27,7 +26,6 @@ from src.training.prediction_tiles import (  # noqa: F401
     show_highest_iou_tile,
     create_prediction_tile_figures,
     _load_rgb_for_display,
-    _add_proximity_scale_and_extrema,
 )
 from src.training.channel_figures import (  # noqa: F401
     create_representative_tiles_channel_figures,

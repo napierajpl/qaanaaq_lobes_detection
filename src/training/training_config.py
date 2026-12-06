@@ -20,8 +20,19 @@ class ResolvedTrainingPaths:
     layer_registry: LayerRegistry
     path_key: str
     tile_size: int
-    target_mode: str
     binary_threshold: float
+
+
+BINARY_TARGET_MODE = "binary"
+
+
+def require_binary_target_mode(config: dict) -> None:
+    target_mode = config.get("target_mode")
+    if target_mode != BINARY_TARGET_MODE:
+        raise ValueError(
+            f"target_mode must be '{BINARY_TARGET_MODE}', got {target_mode!r}. "
+            "The proximity regression mode was removed."
+        )
 
 
 def resolve_training_paths(
@@ -34,7 +45,7 @@ def resolve_training_paths(
         config.setdefault("data", {})["use_background_and_augmentation"] = False
 
     tile_size = config["data"].get("tile_size", 256)
-    target_mode = (config.get("target_mode") or "proximity").lower()
+    require_binary_target_mode(config)
     binary_threshold = float(config.get("binary_threshold", 1.0))
     path_key = get_training_path_key(mode, tile_size)
     paths = config["paths"][path_key]
@@ -55,7 +66,6 @@ def resolve_training_paths(
         layer_registry=layer_registry,
         path_key=path_key,
         tile_size=tile_size,
-        target_mode=target_mode,
         binary_threshold=binary_threshold,
     )
 
@@ -120,8 +130,8 @@ def log_training_config_summary(resolved: ResolvedTrainingPaths, mode: str) -> N
     reg = r.layer_registry
     logger.info("=== Training Configuration ===")
     logger.info(
-        "Mode: %s (tile size: %sx%s), target_mode: %s",
-        mode, r.tile_size, r.tile_size, r.target_mode,
+        "Mode: %s (tile size: %sx%s), target_mode: binary",
+        mode, r.tile_size, r.tile_size,
     )
     logger.info("Filtered tiles: %s", r.filtered_tiles_path)
     logger.info("Targets dir: %s", r.targets_dir)

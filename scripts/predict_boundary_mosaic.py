@@ -12,8 +12,8 @@ import torch
 import yaml
 
 from src.inference.mosaic_predictor import MosaicPredictor
-from src.training.dataloader import load_filtered_tiles, create_data_splits
 from src.training.setup import build_model_and_training_components
+from src.inference.checkpoint_loader import bind_checkpoint_normalization, load_checkpoint
 from src.training.training_config import resolve_training_paths, validate_in_channels
 from src.utils.path_utils import get_project_root, resolve_path
 
@@ -59,27 +59,6 @@ def _load_boundary_tiles(registry_path: Path) -> list[dict]:
     return boundary
 
 
-def _apply_normalization_stats(resolved, config: dict) -> None:
-    needs_stats = any(
-        l.spec.normalization == "standardize"
-        for l in resolved.layer_registry.enabled_layers
-    )
-    if not needs_stats:
-        return
-    logger.info("Computing normalization stats from training tiles...")
-    all_tiles = load_filtered_tiles(resolved.filtered_tiles_path)
-    train_tiles, _, _ = create_data_splits(
-        all_tiles,
-        train_split=config["data"]["train_split"],
-        val_split=config["data"]["val_split"],
-        test_split=config["data"]["test_split"],
-    )
-    tile_ids = [t.get("tile_id", "") for t in train_tiles if t.get("tile_id")]
-    stats = resolved.layer_registry.compute_normalization_stats(tile_ids)
-    for name, s in stats.items():
-        logger.info("  %s: mean=%.4f, std=%.4f", name, s["mean"], s["std"])
-
-
 def _find_source_raster(project_root: Path) -> Path:
     pipeline_cfg_path = project_root / "configs" / "data_pipeline_paths.yaml"
     with open(pipeline_cfg_path, encoding="utf-8") as f:
@@ -110,6 +89,9 @@ def main() -> None:
         help="Output GeoTIFF path",
     )
     parser.add_argument("--mode", type=str, default="production")
+    parser.add_argument("--recompute-normalization", action="store_true",
+        help="Rebuild normalization stats from the config train split instead of the checkpoint "
+             "(for checkpoints saved before stats were stored).")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument(
         "--device", type=str, default=None,
@@ -133,7 +115,6 @@ def main() -> None:
 
     resolved = resolve_training_paths(config, args.mode, project_root, None)
     in_channels = validate_in_channels(config)
-    target_mode = (config.get("target_mode") or "proximity").lower()
 
     if args.device:
         device = torch.device(args.device)
@@ -142,16 +123,15 @@ def main() -> None:
     logger.info("Device: %s", device)
 
     config.setdefault("model", {}).setdefault("encoder", {})["pretrained"] = False
-    components = build_model_and_training_components(config, in_channels, target_mode, device)
+    components = build_model_and_training_components(config, in_channels, device)
     model = components.model
 
     logger.info("Loading checkpoint: %s", ckpt_path)
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    ckpt = load_checkpoint(ckpt_path, device)
+    bind_checkpoint_normalization(config, resolved, ckpt, ckpt_path, args.recompute_normalization)
     model.load_state_dict(ckpt["model_state_dict"], strict=True)
     model.eval()
     logger.info("Model loaded (epoch %s)", ckpt.get("epoch", "?"))
-
-    _apply_normalization_stats(resolved, config)
 
     registry_path = resolved.filtered_tiles_path.parent / "tile_registry.json"
     if not registry_path.exists():

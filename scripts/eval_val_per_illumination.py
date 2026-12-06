@@ -23,11 +23,12 @@ from src.training.setup import (
     create_training_dataloaders,
     prepare_tiles_and_splits,
 )
+from src.training.setup import BINARY_IOU_THRESHOLD
 from src.training.trainer import validate
+from src.inference.checkpoint_loader import bind_checkpoint_normalization, load_checkpoint
 from src.training.training_config import (
     resolve_training_paths,
     validate_in_channels,
-    get_normalization_stats,
 )
 from src.utils.path_utils import get_project_root, resolve_path
 
@@ -77,6 +78,9 @@ def _parse_args() -> argparse.Namespace:
         help="Checkpoint (.pt) to evaluate",
     )
     parser.add_argument("--mode", type=str, default="production")
+    parser.add_argument("--recompute-normalization", action="store_true",
+        help="Rebuild normalization stats from the config train split instead of the checkpoint "
+             "(for checkpoints saved before stats were stored).")
     parser.add_argument(
         "--device", type=str, default=None,
         help="Force device (cpu or cuda). Default: auto-detect.",
@@ -88,19 +92,18 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _build_model(config: dict, in_channels: int, target_mode: str, device: torch.device):
+def _build_model(config: dict, in_channels: int, device: torch.device):
     config.setdefault("model", {}).setdefault("encoder", {})["pretrained"] = False
-    return build_model_and_training_components(config, in_channels, target_mode, device)
+    return build_model_and_training_components(config, in_channels, device)
 
 
-def _build_val_loader(config: dict, args: argparse.Namespace, project_root: Path) -> Tuple[List[dict], torch.utils.data.DataLoader, dict]:
+def _build_val_loader(
+    config: dict, args: argparse.Namespace, project_root: Path,
+    checkpoint: dict, checkpoint_path: Path,
+) -> Tuple[List[dict], torch.utils.data.DataLoader, dict]:
     resolved = resolve_training_paths(config, args.mode, project_root, None)
     train_tiles, val_tiles, _, _ = prepare_tiles_and_splits(config, resolved)
-    extended_path = resolved.filtered_tiles_path.parent / "extended_training_tiles.json"
-    use_bg_aug = config["data"].get("use_background_and_augmentation", False)
-    get_normalization_stats(
-        train_tiles, resolved.layer_registry, use_bg_aug, extended_path,
-    )
+    bind_checkpoint_normalization(config, resolved, checkpoint, checkpoint_path, args.recompute_normalization)
     if args.batch_size is not None:
         config["training"]["batch_size"] = int(args.batch_size)
     _, val_loader = create_training_dataloaders(train_tiles, val_tiles, resolved, config)
@@ -128,17 +131,16 @@ def main() -> None:
     logger.info("Checkpoint: %s", ckpt_path)
 
     in_channels = validate_in_channels(config)
-    target_mode = (config.get("target_mode") or "proximity").lower()
 
-    val_tiles, val_loader, _ctx = _build_val_loader(config, args, project_root)
+    ckpt = load_checkpoint(ckpt_path, device)
+    val_tiles, val_loader, _ctx = _build_val_loader(config, args, project_root, ckpt, ckpt_path)
     breakdown = _illumination_breakdown(val_tiles)
     logger.info("Val tile illumination breakdown: %s", dict(breakdown))
 
-    components = _build_model(config, in_channels, target_mode, device)
+    components = _build_model(config, in_channels, device)
     model = components.model
-    criterion = create_criterion(config["training"], target_mode=target_mode)
+    criterion = create_criterion(config["training"])
 
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     model.load_state_dict(ckpt["model_state_dict"], strict=True)
     model.eval()
     logger.info("Loaded epoch=%s metrics_at_save=%s",
@@ -146,10 +148,7 @@ def main() -> None:
                 {k: ckpt["metrics"][k] for k in ("val_loss", "val_iou", "val_mae")
                  if k in ckpt.get("metrics", {})})
 
-    iou_threshold = (
-        0.5 if target_mode == "binary"
-        else float(config["training"].get("iou_threshold", 5.0))
-    )
+    iou_threshold = BINARY_IOU_THRESHOLD
 
     result = validate(
         model, val_loader, criterion, device, epoch=int(ckpt.get("epoch", 0)),

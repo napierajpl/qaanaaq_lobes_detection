@@ -11,7 +11,6 @@ import mlflow
 
 from src.utils.mlflow_plot_utils import rgb_channel_label
 from src.utils.mlflow_utils import log_training_config, get_intention_suggestion
-from src.utils.proximity_utils import infer_proximity_token, detect_proximity_params
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +57,6 @@ def build_loss_plot_options(
     enc = config.get("model", {}).get("encoder", {})
     tr = config.get("training", {})
     da = config.get("data", {})
-    target_mode = (config.get("target_mode") or "proximity").lower()
-    out_act = "sigmoid" if target_mode == "binary" else config.get("model", {}).get("output_activation", "?")
     loss_label = _build_loss_function_label(config)
     aug_on = da.get("augmentation", False)
     bg_ratio = da.get("background_ratio", 0.0)
@@ -71,7 +68,6 @@ def build_loss_plot_options(
         f"freeze={enc.get('freeze_encoder', '?')}",
         f"unfreeze_ep={enc.get('unfreeze_after_epoch', '?')}",
         f"dec_drop={_fmt_config_value(config.get('model', {}).get('decoder_dropout'))}",
-        f"out_act={out_act}",
         f"batch={tr.get('batch_size', '?')}",
         f"ep={tr.get('num_epochs', '?')}",
         f"lr={_fmt_config_value(tr.get('learning_rate'))}",
@@ -144,7 +140,6 @@ def log_run_config_and_trial_metadata(
     mode: str,
     run_name: str,
     trial: Optional[Any],
-    applied_best_hparams: Optional[dict],
     num_params: int,
     trainable_params: int,
     num_train_tiles: int,
@@ -159,38 +154,8 @@ def log_run_config_and_trial_metadata(
 ) -> None:
     log_training_config(config)
     mlflow.log_param("mode", mode)
-    mlflow.log_param("target_mode", config.get("target_mode", "proximity"))
     mlflow.log_param("training.seed", config.get("training", {}).get("seed", 42))
     mlflow.log_param("num_params", num_params)
-    if applied_best_hparams is not None:
-        hp = applied_best_hparams.get("hyperparameters") or {}
-        if applied_best_hparams.get("source") == "mlflow_run":
-            run_id = applied_best_hparams.get("run_id")
-            best_val = applied_best_hparams.get("best_validation_loss")
-            mlflow.set_tag("hp_source_run_id", str(run_id))
-            if best_val is not None:
-                mlflow.log_param("hp_from_run.best_validation_loss", best_val)
-            for k, v in hp.items():
-                mlflow.log_param(f"hp_from_run.{k}", v)
-            logger.info(
-                "Using hyperparameters from MLflow run_id=%s val_loss=%s loss=%s lr=%s batch=%s encoder=%s unfreeze_epoch=%s",
-                run_id, best_val, hp.get("loss_function"), hp.get("learning_rate"), hp.get("batch_size"),
-                hp.get("encoder_name"), hp.get("unfreeze_after_epoch"),
-            )
-        else:
-            trial_num = applied_best_hparams.get("best_trial_number")
-            best_val = applied_best_hparams.get("best_validation_loss")
-            mlflow.set_tag("best_hparams_trial", str(trial_num))
-            mlflow.log_param("best_hparams.best_validation_loss", best_val)
-            mlflow.log_param("best_hparams.best_trial_number", trial_num)
-            for k, v in hp.items():
-                mlflow.log_param(f"best_hparams.{k}", v)
-            logger.info(
-                "Using best hyperparameters: trial=%s val_loss=%.4f loss=%s lr=%.2e batch=%s encoder=%s unfreeze_epoch=%s",
-                trial_num, best_val,
-                hp.get("loss_function"), hp.get("learning_rate"), hp.get("batch_size"),
-                hp.get("encoder_name"), hp.get("unfreeze_after_epoch"),
-            )
     mlflow.log_param("trainable_params", trainable_params)
     mlflow.log_param("num_train_tiles", num_train_tiles)
     mlflow.log_param("num_val_tiles", num_val_tiles)
@@ -217,7 +182,6 @@ def log_run_config_and_trial_metadata(
             trial.set_user_attr("training_iou_threshold", float(iou_threshold))
             trial.set_user_attr("filtered_tiles_path", str(filtered_tiles_path))
             trial.set_user_attr("targets_dir", str(targets_dir))
-            trial.set_user_attr("proximity_token", infer_proximity_token(str(targets_dir)))
         except Exception:
             logger.debug("Failed to set trial user attributes", exc_info=True)
 
@@ -229,16 +193,6 @@ def log_run_config_and_trial_metadata(
         mlflow.log_param("model.encoder_frozen", enc_cfg.get("freeze_encoder", False))
         mlflow.log_param("model.encoder_unfreeze_epoch", enc_cfg.get("unfreeze_after_epoch", 0))
 
-    proximity_max_value, proximity_max_distance = detect_proximity_params(
-        targets_dir, val_tiles, sample_size=5
-    )
-    if proximity_max_value is not None:
-        mlflow.log_param("data.proximity_max_value", proximity_max_value)
-        mlflow.log_param("data.proximity_max_distance", proximity_max_distance)
-        logger.info(
-            "Detected proximity map: max_value=%s, max_distance=%s",
-            proximity_max_value, proximity_max_distance,
-        )
 
 
 def create_initial_loss_placeholder() -> None:

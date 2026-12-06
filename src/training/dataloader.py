@@ -502,7 +502,6 @@ class TileDataset(Dataset):
         layer_registry: LayerRegistry,
         tile_size: int = 256,
         augmentation_config: Optional[dict] = None,
-        target_mode: str = "proximity",
         binary_threshold: float = 1.0,
         train_augmentation: bool = False,
     ):
@@ -511,7 +510,6 @@ class TileDataset(Dataset):
         self.layer_registry = layer_registry
         self.tile_size = tile_size
         self.augmentation_config = augmentation_config or {}
-        self.target_mode = (target_mode or "proximity").lower()
         self.binary_threshold = binary_threshold
         self.train_augmentation = train_augmentation
         self._rgb_range = layer_registry.channel_range("rgb")
@@ -543,8 +541,7 @@ class TileDataset(Dataset):
         features_tensor = torch.from_numpy(features).float()
         target_tensor = torch.from_numpy(target).float().unsqueeze(0)
 
-        if self.target_mode == "binary":
-            target_tensor = (target_tensor >= self.binary_threshold).float()
+        target_tensor = (target_tensor >= self.binary_threshold).float()
 
         illumination = tile_info.get("illumination")
         if self.train_augmentation:
@@ -647,7 +644,6 @@ def create_dataloaders(
     num_workers: int = 0,
     tile_size: int = 256,
     augmentation_config: Optional[dict] = None,
-    target_mode: str = "proximity",
     binary_threshold: float = 1.0,
     train_augmentation: bool = False,
     sampler_config: Optional[dict] = None,
@@ -658,7 +654,6 @@ def create_dataloaders(
         layer_registry,
         tile_size=tile_size,
         augmentation_config=augmentation_config,
-        target_mode=target_mode,
         binary_threshold=binary_threshold,
         train_augmentation=train_augmentation,
     )
@@ -668,7 +663,6 @@ def create_dataloaders(
         targets_base_dir,
         layer_registry,
         tile_size=tile_size,
-        target_mode=target_mode,
         binary_threshold=binary_threshold,
     )
 
