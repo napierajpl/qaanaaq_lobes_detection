@@ -83,7 +83,7 @@ def main() -> None:
     splits = prepare_tiles_and_splits(config, resolved)
     tiles = splits[SPLIT_INDEX[args.split]]
     dataset = TileDataset(tiles, resolved.targets_dir, resolved.layer_registry,
-                          tile_size=resolved.tile_size)
+                          binary_threshold=resolved.binary_threshold, tile_size=resolved.tile_size)
 
     predictions = collect_predictions(model, dataset, tiles, device)
     results = {}

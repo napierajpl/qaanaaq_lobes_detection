@@ -141,7 +141,7 @@ def _create_tile_prediction_figure(
     tile_size: int,
     iou_threshold: float,
     title: str,
-    binary_threshold: float = 1.0,
+    binary_threshold: float,
 ) -> plt.Figure:
     from src.training.dataloader import TileDataset
     from src.evaluation.metrics import compute_mae, compute_rmse, compute_iou
@@ -187,29 +187,30 @@ def _create_tile_prediction_figure(
 
 def show_tile_prediction(
     model, tile_info, targets_dir, layer_registry, device,
-    tile_size, iou_threshold, title,
+    tile_size, iou_threshold, binary_threshold, title,
 ) -> plt.Figure:
     return _create_tile_prediction_figure(
         model, tile_info, targets_dir, layer_registry,
         device, tile_size, iou_threshold, title,
+        binary_threshold=binary_threshold,
     )
 
 
 def show_best_predicted_tile(
     model, tile_info, targets_dir, layer_registry, device,
-    tile_size, iou_threshold, loss_value,
+    tile_size, iou_threshold, binary_threshold, loss_value,
 ) -> plt.Figure:
     tid = tile_info.get("tile_id", "?")
     title = f"Lowest-loss tile  |  {tid}  |  loss: {loss_value:.6f}"
     return show_tile_prediction(
         model, tile_info, targets_dir, layer_registry,
-        device, tile_size, iou_threshold, title,
+        device, tile_size, iou_threshold, binary_threshold, title,
     )
 
 
 def show_highest_iou_tile(
     model, tile_info, targets_dir, layer_registry, device,
-    tile_size, iou_threshold, iou_value,
+    tile_size, iou_threshold, binary_threshold, iou_value,
     tile_loss=None,
 ) -> plt.Figure:
     tid = tile_info.get("tile_id", "?")
@@ -218,7 +219,7 @@ def show_highest_iou_tile(
         title += f"  |  loss: {tile_loss:.6f}"
     return show_tile_prediction(
         model, tile_info, targets_dir, layer_registry,
-        device, tile_size, iou_threshold, title,
+        device, tile_size, iou_threshold, binary_threshold, title,
     )
 
 
@@ -228,9 +229,9 @@ def create_prediction_tile_figures(
     targets_dir: Path,
     layer_registry: LayerRegistry,
     device: torch.device,
-    iou_threshold: float = 5.0,
-    tile_size: int = 256,
-    binary_threshold: float = 1.0,
+    iou_threshold: float,
+    tile_size: int,
+    binary_threshold: float,
 ) -> Dict[str, plt.Figure]:
     from src.training.dataloader import TileDataset
     from src.evaluation.metrics import compute_mae, compute_rmse, compute_iou

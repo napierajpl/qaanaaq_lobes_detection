@@ -110,7 +110,7 @@ def run_post_training_visualization(
         fig = show_best_predicted_tile(
             model, result.best_tile_info_so_far,
             targets_dir, layer_registry,
-            device, tile_size, iou_threshold,
+            device, tile_size, iou_threshold, binary_threshold,
             result.best_tile_loss_so_far,
         )
         mlflow.log_figure(fig, "plots/best_predicted_tile.png")
@@ -122,7 +122,7 @@ def run_post_training_visualization(
         fig = show_highest_iou_tile(
             model, result.best_iou_tile_info_so_far,
             targets_dir, layer_registry,
-            device, tile_size, iou_threshold,
+            device, tile_size, iou_threshold, binary_threshold,
             result.best_iou_so_far,
             tile_loss=result.best_iou_tile_loss_so_far,
         )
@@ -147,6 +147,7 @@ def run_post_training_visualization(
             model, rep_tiles,
             targets_dir, layer_registry, device,
             iou_threshold=iou_threshold, tile_size=tile_size,
+            binary_threshold=binary_threshold,
         )
         for tid, fig in pred_figures.items():
             mlflow.log_figure(fig, f"prediction_tiles/{tid}.png")
@@ -158,6 +159,7 @@ def run_post_training_visualization(
             targets_dir, layer_registry, device,
             iou_threshold=iou_threshold, tile_size=tile_size,
             plot_options=loss_plot_options,
+            binary_threshold=binary_threshold,
         )
         for tid, fig in channel_figures.items():
             mlflow.log_figure(fig, f"representative_channels/{tid}.png")

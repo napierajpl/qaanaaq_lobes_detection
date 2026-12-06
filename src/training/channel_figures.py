@@ -200,7 +200,7 @@ def create_representative_tiles_channel_figures(
     device: torch.device,
     iou_threshold: float,
     tile_size: int,
-    binary_threshold: float = 1.0,
+    binary_threshold: float,
     plot_options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, plt.Figure]:
     from src.training.dataloader import TileDataset

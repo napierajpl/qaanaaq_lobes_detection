@@ -357,7 +357,8 @@ def _log_best_tile_figures(tracker: _EpochTracker, model: nn.Module, cfg: Traini
             fig = show_best_predicted_tile(
                 model, tracker.best_tile_info_so_far,
                 cfg.targets_dir, cfg.layer_registry,
-                device, cfg.tile_size, cfg.iou_threshold, tracker.best_tile_loss_so_far,
+                device, cfg.tile_size, cfg.iou_threshold, cfg.binary_threshold,
+                tracker.best_tile_loss_so_far,
             )
             mlflow.log_figure(fig, "plots/best_predicted_tile.png")
             if cfg.loss_plot_path is not None:
@@ -371,7 +372,8 @@ def _log_best_tile_figures(tracker: _EpochTracker, model: nn.Module, cfg: Traini
             fig = show_highest_iou_tile(
                 model, tracker.best_iou_tile_info_so_far,
                 cfg.targets_dir, cfg.layer_registry,
-                device, cfg.tile_size, cfg.iou_threshold, tracker.best_iou_so_far,
+                device, cfg.tile_size, cfg.iou_threshold, cfg.binary_threshold,
+                tracker.best_iou_so_far,
                 tile_loss=tracker.best_iou_tile_loss_so_far,
             )
             mlflow.log_figure(fig, "plots/best_iou_tile.png")
@@ -402,6 +404,7 @@ def _maybe_log_representative_tiles(
         model, cfg.representative_tiles,
         cfg.targets_dir, cfg.layer_registry, device,
         iou_threshold=cfg.iou_threshold, tile_size=cfg.tile_size,
+        binary_threshold=cfg.binary_threshold,
     )
     for tid, fig in pred_figures.items():
         mlflow.log_figure(fig, f"prediction_tiles/{tid}.png")
@@ -412,6 +415,7 @@ def _maybe_log_representative_tiles(
         model, cfg.representative_tiles,
         cfg.targets_dir, cfg.layer_registry, device,
         iou_threshold=cfg.iou_threshold, tile_size=cfg.tile_size,
+        binary_threshold=cfg.binary_threshold,
     )
     for tid, fig in channel_figures.items():
         mlflow.log_figure(fig, f"representative_channels/{tid}.png")
@@ -530,7 +534,7 @@ def run_training_loop(
         )
     cfg = TrainingLoopConfig(
         targets_dir=targets_dir, layer_registry=layer_registry,
-        tile_size=tile_size,
+        tile_size=tile_size, binary_threshold=binary_threshold,
         iou_threshold=iou_threshold, early_stopping_patience=early_stopping_patience,
         early_stopping_min_delta=early_stopping_min_delta, max_grad_norm=max_grad_norm,
         best_model_path=best_model_path, loss_plot_path=loss_plot_path,

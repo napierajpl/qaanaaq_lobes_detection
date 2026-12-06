@@ -500,9 +500,9 @@ class TileDataset(Dataset):
         tile_list: List[dict],
         targets_base_dir: Path,
         layer_registry: LayerRegistry,
+        binary_threshold: float,
         tile_size: int = 256,
         augmentation_config: Optional[dict] = None,
-        binary_threshold: float = 1.0,
         train_augmentation: bool = False,
     ):
         self.tile_list = tile_list
@@ -640,11 +640,11 @@ def create_dataloaders(
     val_tiles: List[dict],
     targets_base_dir: Path,
     layer_registry: LayerRegistry,
+    binary_threshold: float,
     batch_size: int = 16,
     num_workers: int = 0,
     tile_size: int = 256,
     augmentation_config: Optional[dict] = None,
-    binary_threshold: float = 1.0,
     train_augmentation: bool = False,
     sampler_config: Optional[dict] = None,
 ) -> Tuple[DataLoader, DataLoader]:

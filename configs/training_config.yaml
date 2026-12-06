@@ -31,19 +31,12 @@ training:
   num_epochs: 150 # Increased from 50 - U-Net typically needs 100+ epochs
   learning_rate: 0.0005
   optimizer: "Adam"
-  # bce_dice: BCEPlusSoftDiceLoss — set bce_pos_weight and optional bce_dice_lambda (0–1, default 0.5).
-  # Loss function options:
-  #   - "smooth_l1": Basic Smooth L1 (Huber) loss for regression
-  #   - "weighted_smooth_l1": Weighted Smooth L1 (handles class imbalance)
-  #   - "dice": Dice loss (directly optimizes for segmentation overlap)
-  #   - "iou": IoU loss (directly optimizes for intersection over union)
-  #   - "soft_iou": Soft IoU using sigmoid (smooth gradients, better for training)
-  #   - "encouragement": Encourages model to predict higher values for lobe areas
-  #   - "focal": Focal Loss - can converge to constant (~6); different scale; see docs/daily_diary (Feb 2026).
-  #   - "combined": IoU + Weighted Smooth L1; best val loss in tuning, more stable (diary: combined preferred).
-  #   - "acl": Adaptive Correction Loss (Gully-ERFNet): λ·Dice + (1−λ)·Focal; linear structures, imbalance.
-  #   See docs/loss_functions.md for full descriptions and config params.
-  loss_function: "focal"  # ACL = Dice + Focal (Gully-ERFNet); tune acl_lambda to balance overlap vs regression focus.
+  # Loss function options (binary segmentation only; see src/training/loss_factory.py):
+  #   - "bce": Binary cross-entropy (optional bce_pos_weight)
+  #   - "bce_dice": BCE + soft Dice; requires bce_pos_weight, optional bce_dice_lambda (0-1, default 0.5)
+  #   - "bce_soft_iou": BCE + soft IoU
+  #   - "acl_v2": Adaptive Correction Loss v2: acl_lambda*Dice + (1-acl_lambda)*Focal (focal_alpha, focal_gamma)
+  loss_function: "bce"
   weight_decay: 0.001  # Increased from 0.0001 to reduce overfitting
   # Weighted loss parameters (for weighted_smooth_l1 and combined)
   lobe_weight: 5.0  # Weight for lobe pixels (value >= threshold) - not used with encouragement
@@ -51,11 +44,11 @@ training:
   iou_weight: 0.5  # Weight for IoU component in combined loss
   regression_weight: 0.5  # Weight for regression component in combined loss
   use_soft_iou: true  # Use soft IoU in combined loss (smooth gradients)
-  # ACL loss (only used if loss_function == "acl")
+  # ACL loss (only used if loss_function == "acl_v2")
   acl_lambda: 0.5  # Weight on Dice (0-1); (1-acl_lambda) on Focal. 0.5 = equal Dice and Focal.
   # Encouragement loss weight (only used if loss_function == "encouragement")
   encouragement_weight: 10.0  # Increased from 2.0 - stronger penalty for predictions below threshold
-  # Focal Loss parameters (only used if loss_function == "focal" or "acl")
+  # Focal parameters (only used if loss_function == "acl_v2")
   focal_alpha: 0.8  # Weighting factor (0.75 = more weight on lobes, 0.25 = more on background)
   focal_gamma: 3.0  # Focusing parameter (higher = more focus on hard examples, 2.0 is standard)
   # Learning rate scheduler

@@ -2,6 +2,10 @@
 #
 # Same 11ch / SE+PPM / weighted illumination sampler as exp_26; only change is
 # loss_function acl (Gully-ERFNet: λ·Dice + (1−λ)·Focal). Warm-start exp_26 ep43.
+#
+# NOTE (2026-12-06): historical config, kept as-is. loss_function "acl" was removed in the
+# binary-only cleanup (supported: bce, bce_dice, bce_soft_iou, acl_v2), so this file fails fast
+# in create_criterion. To rerun it, switch to acl_v2 and check the acl_lambda/focal_* keys.
 experiment_name: "exp_27_acl"
 run_intention: "exp_26 stack with ACL loss (Dice+Focal); warm-start best_model_exp26.pt; test Gully-ERFNet loss on lobes"
 mode: "production"
